@@ -14,7 +14,7 @@ declare module 'react' {
 }
 
 export type CapabilityKey = 'third' | 'context' | 'tool' | 'skill' | 'ui' | 'client';
-export type FilterKey = 'all' | CapabilityKey;
+export type FilterKey = 'all' | 'official' | CapabilityKey;
 export interface IconProps { size?: number }
 export type Translator = (key: string, values?: Record<string, string | number>) => string;
 export type RevealDirectory = (directory: string) => Promise<unknown>;

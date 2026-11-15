@@ -21,7 +21,7 @@ import type {
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 const CAPABILITY_KEYS = ['third', 'context', 'tool', 'skill', 'ui', 'client'] as const;
-const FILTER_KEYS = ['all', ...CAPABILITY_KEYS] as const;
+const FILTER_KEYS = ['all', 'official', ...CAPABILITY_KEYS] as const;
 const NS = 'plutocrown.pluginAudit';
 const SECTION = 'plutocrown-plugin-audit';
 const zh = {
@@ -31,12 +31,14 @@ const zh = {
   policy: '仅检查已安装文件，不执行受审计插件；结果包含停用分支。',
   search: '搜索名称、工具、Skill 或 slot',
   all: '全部',
+  official: '官方',
   third: '第三方',
   context: '上下文',
   tool: 'Tool',
   skill: 'Skill',
   ui: 'UI',
   client: '自定义',
+  officialTip: '这个插件由官方提供',
   thirdTip: '这个插件由第三方提供',
   contextTip: '该插件会修改 Agent 运行的上下文',
   toolTip: '该插件为 Agent 提供tool',
@@ -58,6 +60,8 @@ const zh = {
   none: '未检出所选类型的能力',
   global: '全局',
   preset: '预设',
+  hostScope: 'Host',
+  presetScope: 'Preset',
   bundle: '扩展包',
   disabled: '含停用声明',
   details: '查看证据',
@@ -99,12 +103,14 @@ const en = {
   policy: 'Reads installed files without executing audited plugins. Includes disabled branches.',
   search: 'Search plugins, tools, skills or slots',
   all: 'All',
+  official: 'Official',
   third: 'Third party',
   context: 'Context',
   tool: 'Tool',
   skill: 'Skill',
   ui: 'UI',
   client: 'Custom',
+  officialTip: 'This plugin is provided by DeepSeek',
   thirdTip: 'This plugin is provided by a third party',
   contextTip: 'This plugin may change the context used by the Agent',
   toolTip: 'This plugin provides tools to the Agent',
@@ -126,6 +132,8 @@ const en = {
   none: 'No selected capability detected',
   global: 'Global',
   preset: 'Preset',
+  hostScope: 'Host',
+  presetScope: 'Preset',
   bundle: 'Bundle',
   disabled: 'Includes disabled declarations',
   details: 'Show evidence',
@@ -164,10 +172,10 @@ const css = `
   .fpa{color:var(--dsw-alias-label-primary);font:inherit;min-width:0;padding-bottom:32px;--fpa-border:var(--dsw-alias-border-l3);--fpa-muted:var(--dsw-alias-label-tertiary);--fpa-soft:var(--dsw-alias-bg-module-platform);}
   .fpa *{box-sizing:border-box}.fpa-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;margin-bottom:20px}.fpa h2{font-size:24px;line-height:1.35;margin:0;font-weight:600}.fpa p{margin:0}.fpa-sub{grid-column:1/-1;color:var(--dsw-alias-label-secondary);font-size:14px;line-height:1.6;max-width:700px}.fpa-actions{display:flex;gap:6px;flex-wrap:nowrap;justify-content:flex-end}
   .fpa :where(button,input){font:inherit;color:inherit}.fpa-btn{background:var(--dsw-alias-bg-module-platform);border:0;border-radius:var(--dsw-radius-md);padding:6px 10px;font-size:12px;line-height:20px;white-space:nowrap;cursor:pointer}.fpa-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}.fpa-btn:disabled{opacity:.45;cursor:default}.fpa button:focus-visible,.fpa input:focus-visible,.fpa-tag:focus-visible,.fpa-card-body:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px}
-  .fpa-search{width:100%;border:1px solid var(--fpa-border);background:var(--dsw-alias-settings-card-fill);border-radius:11px;padding:11px 14px;font-size:14px;margin:0 0 12px;line-height:20px}.fpa-search::placeholder{color:var(--fpa-muted)}.fpa-filters{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:13px}.fpa-filter{border:1px solid var(--fpa-border);border-radius:20px;padding:4px 8px;background:transparent;cursor:pointer;font-size:11px;line-height:16px}.fpa-filter[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-active);border-color:var(--dsw-alias-label-secondary)}.fpa-filter small{margin-left:5px;opacity:.6;font-size:10px;font-variant-numeric:tabular-nums}
+  .fpa-search{width:100%;border:1px solid var(--fpa-border);background:var(--dsw-alias-settings-card-fill);border-radius:11px;padding:11px 14px;font-size:14px;margin:0 0 12px;line-height:20px}.fpa-search::placeholder{color:var(--fpa-muted)}.fpa-filters{display:flex;flex-wrap:nowrap;gap:5px;margin-bottom:13px;overflow-x:auto;overscroll-behavior-x:contain}.fpa-filter{flex:none;white-space:nowrap;border:1px solid var(--fpa-border);border-radius:20px;padding:4px 8px;background:transparent;cursor:pointer;font-size:11px;line-height:16px}.fpa-filter[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-active);border-color:var(--dsw-alias-label-secondary)}.fpa-filter small{margin-left:5px;opacity:.6;font-size:10px;font-variant-numeric:tabular-nums}
   .fpa-progress{margin-bottom:16px}.fpa-progress-top{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--fpa-muted);margin-bottom:7px}.fpa progress{display:block;width:100%;height:4px;accent-color:var(--dsw-alias-state-business-primary)}.fpa-note{color:var(--fpa-muted);font-size:12px;line-height:1.65;margin-bottom:18px!important}.fpa-error{padding:13px 15px;border:1px solid var(--dsw-alias-state-error-primary);border-radius:10px;font-size:13px;margin-bottom:15px;white-space:pre-wrap}.fpa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px;align-items:start}.fpa-card{border:.5px solid var(--dsw-alias-settings-card-stroke);border-radius:var(--dsw-radius-xl);min-width:0;background:var(--dsw-alias-settings-card-fill)}.fpa-card[data-open=true]{grid-column:1/-1}.fpa-card-body{padding:12px 14px}.fpa-card-title{font-size:14px;font-weight:500;line-height:1.5;overflow-wrap:anywhere;margin:0}.fpa-version{font-size:11px;font-weight:400;color:var(--fpa-muted);margin-left:9px}.fpa-module{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--fpa-muted);overflow-wrap:anywhere;margin-top:5px}.fpa-desc{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.6;margin-top:9px!important;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.fpa-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.fpa-tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:18px;padding:2px 7px;background:var(--fpa-soft);border:1px solid var(--fpa-border);border-radius:5px;cursor:help;white-space:nowrap}.fpa-tag[data-kind=tool],.fpa-tag[data-kind=context]{color:var(--dsw-alias-state-business-primary)}.fpa-tag small{opacity:.7;font-size:10px}.fpa-foot{display:flex;gap:10px;justify-content:space-between;align-items:center;margin-top:13px;padding-top:11px;border-top:1px solid var(--fpa-border)}.fpa-scope{font-size:11px;color:var(--fpa-muted);line-height:1.6}.fpa-link{padding:2px 0;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;cursor:pointer;white-space:nowrap}.fpa-link:hover{text-decoration:underline}.fpa-status{color:var(--fpa-muted);font-size:11px;margin-top:12px}
   .fpa-detail{border-top:.5px solid var(--dsw-alias-border-l2);padding:12px 14px;background:var(--dsw-alias-bg-module-platform);border-radius:0 0 var(--dsw-radius-xl) var(--dsw-radius-xl)}.fpa-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px}.fpa-detail h4{font-size:12px;font-weight:600;margin:0 0 9px}.fpa-evidence{list-style:none;padding:0;margin:0}.fpa-evidence li{margin:0 0 9px;min-width:0}.fpa-evidence code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}.fpa-location{display:block;color:var(--fpa-muted);font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;line-height:1.6;overflow-wrap:anywhere;margin-top:2px}.fpa-evidence-note{display:block;color:var(--fpa-muted);font-size:11px;line-height:1.5;margin-top:2px}.fpa-detail details{margin-top:16px;font-size:12px}.fpa-detail summary{cursor:pointer;color:var(--dsw-alias-label-secondary);margin-bottom:9px}.fpa-path{font-size:11px;color:var(--fpa-muted);overflow-wrap:anywhere;margin-top:14px}.fpa-empty{padding:36px 16px;text-align:center;color:var(--fpa-muted);border:1px dashed var(--fpa-border);border-radius:12px;font-size:13px}
-  .fpa{container-type:inline-size;container-name:fpa}.fpa-card[data-ready=true]{cursor:pointer}.fpa-card-meta{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px}.fpa-card-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 9px}.fpa-card-heading .fpa-module{margin-top:0}.fpa-card-meta .fpa-scope{min-width:0;overflow-wrap:anywhere}.fpa-card-meta .fpa-version{margin-left:auto;flex:none;font-variant-numeric:tabular-nums}.fpa-card-body{border-radius:var(--dsw-radius-xl)}.fpa-card[data-open=true]{border-color:var(--dsw-alias-border-l3)}.fpa-card[data-ready=true][data-open=false]>.fpa-card-body:active{background:var(--dsw-alias-interactive-bg-active)}@media(hover:hover){.fpa-card[data-ready=true][data-open=false]>.fpa-card-body:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+  .fpa{container-type:inline-size;container-name:fpa}.fpa-card[data-ready=true]>.fpa-card-body{cursor:pointer}.fpa-card-meta{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px}.fpa-card-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 9px}.fpa-card-heading .fpa-module{margin-top:0}.fpa-card-meta .fpa-scope{min-width:0;overflow-wrap:anywhere}.fpa-card-meta .fpa-version{margin-left:auto;flex:none;font-variant-numeric:tabular-nums}.fpa-card-body{border-radius:var(--dsw-radius-xl)}.fpa-card[data-open=true]{border-color:var(--dsw-alias-border-l3)}.fpa-card[data-ready=true][data-open=false]>.fpa-card-body:active{background:var(--dsw-alias-interactive-bg-active)}@media(hover:hover){.fpa-card[data-ready=true][data-open=false]>.fpa-card-body:hover{background:var(--dsw-alias-interactive-bg-hover)}}
   .fpa-tooltip{position:fixed;inset:auto;margin:0;width:max-content;max-width:min(360px,calc(100vw - 24px));max-height:min(320px,calc(100vh - 24px));overflow:auto;padding:3px 7px;border:0;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-tooltip-bg);color:var(--dsw-static-neutral-bluish-00);font-family:inherit;font-size:13px;line-height:20px;text-align:left;white-space:pre-line;overflow-wrap:anywhere;cursor:text}.fpa-tooltip::backdrop{background:transparent;pointer-events:none}.fpa .fpa-stat-tip{border:0;background:transparent;text-align:left;cursor:help}.fpa .fpa-stat-tip{border-left:1px solid var(--fpa-border)}.fpa .fpa-status-tip{display:block;border:0;background:transparent;padding:0;text-align:left;cursor:help}.fpa-card-heading[role=button]:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:4px;border-radius:3px}
   .fpa-detail-wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows 200ms var(--ds-ease-in-out,ease)}.fpa-detail-wrap[data-open=true]{grid-template-rows:1fr}.fpa-detail-clip{min-height:0;overflow:hidden}@media(prefers-reduced-motion:reduce){.fpa-detail-wrap{transition:none}}
   .fpa-evidence-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}.fpa-evidence-desc{color:var(--fpa-muted);font-size:11px;line-height:1.5;overflow-wrap:anywhere}.fpa-extra-evidence{margin-top:16px}
@@ -183,6 +191,11 @@ const dynamicTools = (r: ScanReport | undefined) =>
 const unique = <T,>(items: readonly T[], key: (item: T) => unknown): T[] => [
   ...new Map(items.map((x) => [key(x), x])).values(),
 ];
+function matchesFilter(p: PluginRecord, report: ScanReport | undefined, filter: FilterKey): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'official') return !p.thirdParty;
+  return capabilities(p, report)[filter];
+}
 function capabilities(p: PluginRecord, r: ScanReport | undefined): Record<CapabilityKey, boolean> {
   const tools = r?.toolDefinitions ?? [];
   const skills = [
@@ -390,18 +403,34 @@ function failedReport(error: unknown): ScanReport {
     },
   };
 }
+function skillScopeLabel(occurrences: PluginRecord['occurrences'], t: Translator): string {
+  const labels: string[] = [];
+  if (occurrences.some((occurrence) => occurrence.scope === 'global')) labels.push(t('hostScope'));
+  const presets = [
+    ...new Set(
+      occurrences.flatMap((occurrence) =>
+        occurrence.scope === 'preset' && occurrence.preset ? [occurrence.preset] : [],
+      ),
+    ),
+  ].sort();
+  if (presets.length) labels.push(...presets.map((id) => `${t('presetScope')} ${id}`));
+  else if (occurrences.some((occurrence) => occurrence.scope === 'preset')) labels.push(t('presetScope'));
+  return labels.join(' · ');
+}
 function Evidence({
   title,
   rows,
   t,
   kind,
   className,
+  scopeLabel,
 }: {
   title?: string;
   rows: readonly EvidenceRow[];
   t: Translator;
   kind?: 'skill';
   className?: string;
+  scopeLabel?: string;
 }) {
   if (!rows?.length) return null;
   return (
@@ -411,7 +440,10 @@ function Evidence({
         {rows.map((row, i) => (
           <li key={`${fieldName(row)}-${i}`}>
             <div className="fpa-evidence-line">
-              <code>{row.event ?? fieldName(row)}</code>
+              <code>
+                {row.event ?? fieldName(row)}
+                {kind === 'skill' && scopeLabel ? ` · ${scopeLabel}` : ''}
+              </code>
               {row.api && row.api !== (row.event ?? fieldName(row)) && (
                 <span className="fpa-evidence-desc">{row.api}</span>
               )}
@@ -537,8 +569,8 @@ function PluginCard({
     onToggle();
   };
   return (
-    <article className="fpa-card" data-open={expanded} data-ready={hasDetails} onClick={toggleCard}>
-      <div className="fpa-card-body">
+    <article className="fpa-card" data-open={expanded} data-ready={hasDetails}>
+      <div className="fpa-card-body" onClick={toggleCard}>
         <div className="fpa-card-meta">
           <span className="fpa-scope">
             {scopes.join(' · ')}
@@ -609,7 +641,13 @@ function PluginCard({
                   <Evidence title={t('toolHeading')} rows={tools} t={t} />
                   <Evidence title={t('promptHeading')} rows={prompts} t={t} />
                   <Evidence title={t('uiHeading')} rows={ui} t={t} />
-                  <Evidence title={t('skillHeading')} rows={skills} t={t} kind="skill" />
+                  <Evidence
+                    title={t('skillHeading')}
+                    rows={skills}
+                    t={t}
+                    kind="skill"
+                    scopeLabel={skillScopeLabel(p.occurrences, t)}
+                  />
                 </div>
                 <Evidence
                   rows={other}
@@ -700,15 +738,15 @@ function Panel({ t, revealDirectory }: { t: Translator; revealDirectory: RevealD
   const plugins = catalog?.plugins ?? [];
   const count = Object.keys(reports).length;
   const counts = Object.fromEntries(
-    CAPABILITY_KEYS.map((key) => [
+    FILTER_KEYS.filter((key) => key !== 'all').map((key) => [
       key,
-      plugins.filter((p) => capabilities(p, reports[p.id])[key]).length,
+      plugins.filter((p) => matchesFilter(p, reports[p.id], key)).length,
     ]),
   );
   const normalized = query.trim().toLowerCase();
   const visible = plugins.filter(
     (p) =>
-      (filter === 'all' || capabilities(p, reports[p.id])[filter]) &&
+      matchesFilter(p, reports[p.id], filter) &&
       (!normalized ||
         JSON.stringify([
           p.title,

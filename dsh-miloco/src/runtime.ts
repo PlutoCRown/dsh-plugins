@@ -13,9 +13,9 @@ export function createService(store: Store): MilocoService {
 }
 
 export async function loadCreateUserMessage(profileDir?: string, installAnchor?: string): Promise<(input: unknown) => unknown> {
-  const bases = [profileDir, installAnchor, process.env.ASSISTANT_RUNTIME_MODULES].filter((value): value is string => Boolean(value));
+  const bases = [profileDir, installAnchor, import.meta.url].filter((value): value is string => Boolean(value));
   for (const base of bases) try {
-    const require = createRequire(base.endsWith('.json') ? base : resolve(base, 'package.json'));
+    const require = createRequire(base.startsWith('file:') || base.endsWith('.json') ? base : resolve(base, 'package.json'));
     const module = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-llm')).href) as { createUserMessage(input: unknown): unknown };
     return module.createUserMessage;
   } catch { /* Try the installation anchor when this profile has no direct SDK dependency. */ }

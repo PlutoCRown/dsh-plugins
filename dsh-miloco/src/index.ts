@@ -5,6 +5,8 @@ import { PushService } from './push.js';
 import { WEBHOOK, configureWebhook, parseWebhook, nativeResult } from './webhook.js';
 import { Authorization } from './auth.js';
 import { selectTarget } from './session-target.js';
+import { OfficialServer } from './server.js';
+import { join } from 'node:path';
 import type { HostContext, Settings } from './types.js';
 import { errorMessage } from './types.js';
 
@@ -15,7 +17,9 @@ export { WEBHOOK };
 function publicSettings(settings: Settings) { const { pushToken, ...publicValue } = settings; return { ...publicValue, pushTokenSet: Boolean(pushToken) }; }
 export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
   const profile = ctx.get('profileContext');
-  const store = new Store(stateDirectory(profile), initial);
+  const directory = stateDirectory(profile);
+  const store = new Store(directory, { home: process.env.MILOCO_HOME ?? join(directory, 'server-data'), ...initial });
+  const server = new OfficialServer(store);
   const lifetime = new AbortController();
   const authorization = new Authorization(() => store.settings());
   let push: PushService | undefined;
@@ -29,7 +33,7 @@ export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
   }).catch(error => { loading = undefined; throw error; });
   const route = (suffix: string, methods: readonly ('GET' | 'POST')[], handler: (request: Request) => Promise<unknown>) => ctx.effect(() => ctx.connection.fetch.register({
     path: API + suffix, methods, requestBody: 'buffered', async fetch(request) {
-      try { const value = await handler(request); return Response.json(value, { headers: { 'Cache-Control': 'no-store' } }); }
+      try { lifetime.signal.throwIfAborted(); const value = await handler(request); return Response.json(value, { headers: { 'Cache-Control': 'no-store' } }); }
       catch (error) { return Response.json({ error: errorMessage(error) }, { status: 400, headers: { 'Cache-Control': 'no-store' } }); }
     },
   }));
@@ -40,7 +44,7 @@ export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
       const value: unknown = JSON.parse(text);
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效的设置。');
       if (Object.hasOwn(value, 'targetSession')) throw new Error('请使用对话右上角的米家按钮设置主会话。');
-      return publicSettings(await store.update(value));
+      return publicSettings(await server.updateSettings(value));
     }
     return publicSettings(await store.settings());
   });
@@ -58,6 +62,19 @@ export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
   });
   const accountSignal = (request: Request) => AbortSignal.any([request.signal, lifetime.signal]);
   route('status', ['GET'], request => authorization.status(accountSignal(request)));
+  route('server', ['GET', 'POST'], async request => {
+    if (request.method === 'POST') {
+      const text = await request.text(); if (text.length > 4096) throw new Error('服务端设置过大。');
+      return server.configure(JSON.parse(text));
+    }
+    return server.status();
+  });
+  route('server/action', ['POST'], async request => {
+    const text = await request.text(); if (text.length > 1024) throw new Error('服务端请求过大。');
+    const value = JSON.parse(text);
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'action')) throw new Error('无效的服务端操作。');
+    return server.action(value.action);
+  });
   route('auth/start', ['POST'], request => authorization.start(accountSignal(request)));
   route('auth/finish', ['POST'], async request => {
     const text = await request.text();
@@ -93,5 +110,8 @@ export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
       reply(200, nativeResult(result));
     } catch { reject(400, '事件接收失败，请检查请求、目标会话和 Miloco 设置。'); }
   } }));
-  ctx.on('dispose', () => { lifetime.abort(); authorization.dispose(); push?.dispose(); });
+  ctx.on('dispose', async () => { lifetime.abort(); authorization.dispose(); push?.dispose(); await server.dispose(); });
+  // Installing the plugin never downloads or installs Miloco. Only a previously
+  // installed, explicitly managed runtime may auto-start here.
+  void server.initialize().catch(() => {});
 }

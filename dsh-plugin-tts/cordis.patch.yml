@@ -1,0 +1,4 @@
+# Fork of @memef1f1y/dsh-plugin-tts. Registers the voice plugin on the web profile.
+- insert:
+    - id: plutocrown-tts
+      name: "@plutocrown/dsh-plugin-tts"

@@ -1,0 +1,128 @@
+/** Actual native DSH, simulated speaker and in-process deterministic LLM; no real device/model/network. */
+import { strict as assert } from 'node:assert';
+import { mkdtemp, mkdir, symlink, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { WebSocket } from 'ws';
+import { COMMANDS } from '../src/protocol.js';
+
+const runtime = resolve(process.argv[2] ?? '');
+if (!process.argv[2]) throw new Error('Usage: bun run scripts/verify-host.ts /path/to/dsh/node_modules');
+const root = resolve(import.meta.dir, '..'), sandbox = await mkdtemp(join(tmpdir(), 'dsh-open-xiaoai-host-'));
+let host: ReturnType<typeof Bun.spawn> | undefined, speaker: WebSocket | undefined;
+async function freePort() {
+  const server = createServer(); await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port; await new Promise<void>(resolve => server.close(() => resolve())); return port;
+}
+try {
+  const profile = join(sandbox, 'profiles/web'); await mkdir(join(profile, 'node_modules/@plutocrown'), { recursive: true });
+  await symlink(join(runtime, '@deepseek-ai'), join(profile, 'node_modules/@deepseek-ai'));
+  await symlink(root, join(profile, 'node_modules/@plutocrown/dsh-open-xiaoai'));
+  await writeFile(join(profile, 'package.json'), JSON.stringify({ name: 'open-xiaoai-verification', private: true,
+    dependencies: { '@plutocrown/dsh-open-xiaoai': `link:${root}` }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@plutocrown/dsh-open-xiaoai'] } } }));
+  await writeFile(join(profile, 'cordis.yml'), '[]\n');
+  const observer = join(profile, 'observe.mjs');
+  await writeFile(observer, `import { LlmAdapter } from ${JSON.stringify(pathToFileURL(join(runtime, '@deepseek-ai/dsh-llm/lib/index.js')).href)};
+export const inject = ['llm', 'connection'];
+export function apply(ctx) {
+  const claims = [];
+  class Offline extends LlmAdapter {
+    async *stream() {
+      yield {type:'block-start',index:0,blockType:'text'};
+      yield {type:'text-delta',index:0,text:'offline fixture reply'};
+      yield {type:'block-end',index:0,block:{type:'text',text:'offline fixture reply'}};
+      yield {type:'finish',reason:{kind:'stop'}};
+    }
+  }
+  ctx.effect(() => ctx.llm.registerAdapter(['xiaoai-fixture'], new Offline()));
+  ctx.on('agent/inbox/claimed', ({agent,message}) => {
+    if (message.source?.rpcId?.startsWith('open-xiaoai-')) claims.push({sessionId:String(agent.session.id),message});
+  });
+  ctx.effect(() => ctx.connection.fetch.register({path:'/api/xiaoai-verification/claims',methods:['GET'],requestBody:'buffered',async fetch(){return Response.json(claims);}}));
+}
+`);
+  await writeFile(join(profile, 'cordis.patch.yml'), JSON.stringify([
+    { id: 'agent-default-model', config: { provider: 'xiaoai-fixture', model: 'offline' } },
+    { id: 'session-title-llm', disabled: true },
+    { insert: [{ id: 'xiaoai-verification', name: observer }] },
+  ]));
+  const guard = join(sandbox, 'network-guard.mjs');
+  await writeFile(guard, `const original=globalThis.fetch;globalThis.fetch=async function(input,init){const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname))throw new Error('External network disabled in Open-XiaoAI verification');return original(input,init);};\n`);
+  const port = await freePort(), speakerPort = await freePort();
+  host = Bun.spawn(['node', '--import', guard, join(runtime, '@deepseek-ai/dsh/lib/bin.js'), '--profile', 'web', '--host', '127.0.0.1', '--port', String(port), '--no-open'], {
+    env: { ...process.env, DSH_HOME: sandbox, DSH_TELEMETRY_DISABLED: '1' }, stdout: 'pipe', stderr: 'pipe' });
+  let logs = '';
+  const drain = async (stream: ReadableStream<Uint8Array>) => { for await (const chunk of stream) logs += new TextDecoder().decode(chunk); };
+  const drained = Promise.all([drain(host.stdout as ReadableStream<Uint8Array>), drain(host.stderr as ReadableStream<Uint8Array>)]);
+  let token = '';
+  for (let i = 0; i < 150; i++) {
+    token = logs.match(/\?token=([a-zA-Z0-9_.~-]+)/)?.[1] ?? ''; if (token) break;
+    if (host.exitCode !== null) throw new Error('Native DSH exited: ' + logs.replace(/\?token=\S+/g, '?token=[redacted]'));
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(token, 'Native DSH login token missing');
+  const base = `http://127.0.0.1:${port}`, api = base + '/api/plutocrown-open-xiaoai/';
+  const login = await fetch(`${base}/?token=${token}`, { redirect: 'manual' });
+  const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; '); assert.ok(cookie);
+  const headers = { Cookie: cookie, Origin: base, 'Content-Type': 'application/json' };
+  async function request(path: string, body?: unknown): Promise<any> {
+    const response = await fetch(api + path, { method: body === undefined ? 'GET' : 'POST', headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    assert.equal(response.status, 200, await response.clone().text()); return response.json();
+  }
+  async function rpc(method: string, args: unknown): Promise<any> {
+    const response = await fetch(`${base}/api/${method}`, { method: 'POST', headers, body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method, payload: { args } }) });
+    const value = await response.json() as { result?: { ok: boolean; value?: unknown; error?: unknown } };
+    assert.equal(value.result?.ok, true, JSON.stringify(value.result?.error)); return value.result!.value;
+  }
+  async function waitFor(check: () => Promise<boolean>, label: string) {
+    for (let i = 0; i < 150; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 30)); }
+    throw new Error(`Native fixture did not settle (${label}): ` + JSON.stringify(await request('status')) + '\n' + logs.replace(/\?token=\S+/g, '?token=[redacted]'));
+  }
+  const initial = await request('settings'); assert.equal(initial.enabled, false); assert.equal(initial.token, undefined);
+  assert.notEqual((await fetch(api + 'settings')).status, 200);
+  const rejected = await fetch(api + 'settings', { method: 'POST', headers: { ...headers, Origin: 'https://untrusted.test' }, body: JSON.stringify({ enabled: true }) });
+  assert.notEqual(rejected.status, 200); assert.equal((await request('settings')).enabled, false);
+  for (const [sessionId, agentPreset] of [['speaker-a', 'standard'], ['speaker-b', 'minimal']]) await rpc('session/create', { request: { sessionId, agentPreset, cwd: sandbox } });
+  assert.equal((await request('target', { sessionId: 'speaker-a' })).takeover, false);
+  const invalid = await fetch(api + 'target', { method: 'POST', headers, body: JSON.stringify({ sessionId: 'missing-session' }) }); assert.equal(invalid.status, 400);
+  const stale = await fetch(api + 'settings', { method: 'POST', headers, body: JSON.stringify({ targetSession: 'speaker-b' }) }); assert.equal(stale.status, 400);
+  await request('settings', { enabled: true, takeover: true, bindHost: '127.0.0.1', advertiseHost: '127.0.0.1', peerAddress: '127.0.0.1', port: speakerPort });
+  const connection = await request('connection', {});
+  let interruptions = 0;
+  speaker = new WebSocket(connection.url);
+  speaker.on('message', raw => {
+    const command = JSON.parse(raw.toString()).Request;
+    if (command.payload === COMMANDS.abort_native) interruptions++;
+    const data = command.command === 'get_version' ? 'offline-speaker' : { exit_code: 0, stdout: command.payload === COMMANDS.refresh ? 'model=mock\nrom=mock\nmic=on\n' : '' };
+    speaker!.send(JSON.stringify({ Response: { id: command.id, code: 0, data } }));
+  });
+  await waitFor(async () => (await request('status')).ready, 'speaker ready');
+  const send = (id: string, text: string) => speaker!.send(JSON.stringify({ Event: { event: 'instruction', data: { NewLine: JSON.stringify({ header: { namespace: 'SpeechRecognizer', name: 'RecognizeResult', dialog_id: id }, payload: { is_final: true, results: [{ text }] } }) } } }));
+  const claims = async () => (await fetch(base + '/api/xiaoai-verification/claims', { headers })).json() as Promise<any[]>;
+  send('first', 'first literal voice fixture');
+  await waitFor(async () => (await claims()).length === 1, 'first native user turn');
+  assert.equal((await claims())[0].sessionId, 'speaker-a');
+  assert.equal((await claims())[0].message.source.kind, 'user');
+  assert.deepEqual((await claims())[0].message.content, [{ type: 'text', text: 'first literal voice fixture' }]);
+  await request('target', { sessionId: 'speaker-b' });
+  send('first', 'duplicate must not run');
+  send('second', 'second literal voice fixture');
+  await waitFor(async () => (await claims()).length === 2, 'second native user turn');
+  assert.equal((await claims())[1].sessionId, 'speaker-b'); assert.equal(interruptions, 2);
+  await request('target', { sessionId: '' });
+  assert.equal((await request('settings')).takeover, false);
+  const persisted = JSON.parse(await readFile(join(profile, 'data/plutocrown-open-xiaoai/settings.json'), 'utf8'));
+  assert.equal(persisted.targetSession, ''); assert.equal(persisted.takeover, false);
+  const receiptText = await readFile(join(profile, 'data/plutocrown-open-xiaoai/receipts.json'), 'utf8');
+  assert.doesNotMatch(receiptText, /literal voice fixture/);
+  host.kill('SIGTERM'); await host.exited; await drained;
+  const rebind = createServer(); await new Promise<void>((resolve, reject) => { rebind.once('error', reject); rebind.listen(speakerPort, '127.0.0.1', resolve); });
+  await new Promise<void>(resolve => rebind.close(() => resolve()));
+  console.log('Verified native DSH settings/authentication, target selection without preset changes, simulated speaker → native user turns, deduplication, persistent policy and port cleanup; no legacy project, real model or device.');
+} finally {
+  speaker?.terminate(); if (host && host.exitCode === null) { host.kill('SIGKILL'); await host.exited; }
+  await rm(sandbox, { recursive: true, force: true });
+}

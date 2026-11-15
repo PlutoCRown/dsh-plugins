@@ -21,6 +21,5 @@
   "expired": "The QR code expired. Connect again.",
   "openSettings": "Xiaomi Gateway settings",
   "closeSettings": "Close settings",
-  "reconnected": "Gateway reconnected.",
-  "accountHint": "Scan with Mi Home to authorize this plugin. No Python installation is required."
+  "reconnected": "Gateway reconnected."
 }

@@ -1,6 +1,6 @@
 {
   "name": "@plutocrown/dsh-miloco",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "米家设备、米家自动化与 Miloco 事件接入 DeepSeek Harness。",
   "publishConfig": {
@@ -41,7 +41,8 @@
     "verify:package": "bun ../tooling/run.ts verify:package",
     "verify": "bun ../tooling/run.ts verify",
     "prepack": "bun ../tooling/run.ts validate",
-    "verify:host": "bun run scripts/verify-host.ts"
+    "verify:host": "bun run scripts/verify-host.ts",
+    "verify:source": "bun run scripts/verify-source.ts"
   },
   "engines": {
     "node": ">=22.13",
@@ -72,6 +73,10 @@
       "webhook",
       "runtime",
       "backend",
+      "server",
+      "server-process",
+      "server-types",
+      "server-data",
       "auth",
       "cloud",
       "automation",

@@ -1,0 +1,6 @@
+{
+  "extends": ["./tsconfig.json", "../tooling/tsconfig.declarations.json"],
+  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["src/**/*.test.ts"]
+}

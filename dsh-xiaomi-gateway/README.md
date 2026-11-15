@@ -14,7 +14,7 @@
 要求 DSH `>=0.2.2-rc.1`，不是锁定某个 RC；Node 使用满足 DSH 要求的版本（本包声明 `>=22`）。下载已构建的 `.tgz` 后执行：
 
 ```sh
-dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-xiaomi-gateway-0.2.0.tgz
+dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-xiaomi-gateway-0.2.1.tgz
 ```
 
 重新加载 DSH Web 并刷新页面后，在 **小米网关** 设置中填写实体网关地址。发布包可独立安装，无需 Bun、TypeScript、Python、Miloco 或本仓库。
@@ -31,13 +31,21 @@ dsh plugin --profile web add "link:$PWD"
 
 按部署方式重新加载 Web host，左侧边栏出现 **小米网关**。官方页面直接铺满主区域，没有额外标题栏、工具栏或外框。左下角悬浮齿轮打开设置弹窗；DSH 设置导航也保留 **小米网关** 独立设置页。重新连接操作位于设置中。
 
+悬浮按钮、错误提示和设置弹窗由外层 React 渲染，通过 portal 与保留的 iframe 共用定位容器，均使用 DSH 的主题变量；不向官方网关页面插入设置按钮。切换栏目只隐藏容器，保留网关连接。
+
+悬浮按钮正常和 hover 背景都使用不透明主题色。`interactive-bg-hover` 是叠加色，直接作为浮层背景会透出下面的 iframe，因此此处使用 `interactive-bg-hover-solid`。
+
+当前实机页面使用 `setting-mode` 保存展示模式：`0` 为跟随系统，`1` 为浅色，`2` 为深色。该键未设置时，内嵌页面跟随 DSH：插件读取 DSH 原生主题服务的当前明暗模式与已经解析的颜色变量，通过 `postMessage` 交给内页注入脚本，映射到网关原有的背景、文字、边框、交互和强调色变量。DSH 切换主题时实时更新，不刷新页面、不重建网关连接，也不写入 `setting-mode`。
+
+已有的官方展示模式选择优先，包括“跟随系统”；此时不覆盖内页颜色。在官方设置中选择模式仍走官方保存和刷新流程。主题桥接仅接收指定父窗口及确切 DSH 来源的消息，校验颜色值，不开放任意脚本执行或存储读写接口。它和自动登录开关独立，即使关闭自动登录也能同步主题；原有自动登录与路由修复继续保留。
+
 ```sh
 bun run pack
 bun run verify:package
 bun run verify:host /path/to/dsh/runtime/node_modules
 ```
 
-生成 `artifacts/plutocrown-dsh-xiaomi-gateway-0.2.0.tgz`；可用 `dsh plugin --profile web add file:/绝对路径/包.tgz` 安装。发布包包含 Node ESM、类型声明、DSH 浏览器模块、locale 和原生 TypeScript 登录/取码实现，不包含环境、账号、测试或小米前端资源。不会自动发布到 npm。
+生成 `artifacts/plutocrown-dsh-xiaomi-gateway-0.2.1.tgz`；可用 `dsh plugin --profile web add file:/绝对路径/包.tgz` 安装。发布包包含 Node ESM、类型声明、DSH 浏览器模块、locale 和原生 TypeScript 登录/取码实现，不包含环境、账号、测试或小米前端资源。不会自动发布到 npm。
 
 ## 设置与账号
 
@@ -67,6 +75,24 @@ DSH 的鉴权 API 创建短期页面访问能力；插件按需启动独立来�
 HTTP Web host 支持本机与当前绑定的局域网地址。插件只绑定 DSH 的具体监听地址，必要时额外绑定 loopback，不监听所有网卡。HTTPS Web host 的内嵌需要为隔离来源部署 HTTPS；当前版本会明确提示，不降级或放宽浏览器安全策略。插件停用后不会留下独立常驻进程或端口。
 
 已验证的 WebKit 路由修复随迁移保留：对运行时取得的官方脚本，仅将明确的 `window.location.hash=变量` 改为同文档 `history.pushState`，通知 `popstate` 与 `hashchange` 监听器，避免切换栏目重载文档、丢失加密会话。旧连接替换时隔离其迟到事件，真实断线仍使用官方重连流程。
+
+## 官方页面的数据与读取边界
+
+以下依据 2026-11-15 实机加载的官方 `ai-config-v5.28b650.js`、`gateway.6cbc85.js`，仅说明当前源码行为，不代表网关固件内部文件布局或长期稳定的公共 API。
+
+| 数据 | 存储与格式 | 读取方式 |
+| --- | --- | --- |
+| 展示模式、卡片配色、线和箭头样式 | 浏览器隔离来源的 `localStorage`，字符串键值：`setting-mode`、`setting-color`、`setting-line`、`setting-arrow` | 官方页面自身可读；DSH 父页面不能跨来源直接读取，服务端也没有浏览器的这份存储 |
+| 设备能力缓存 | 浏览器 `localStorage` 的 `urn:` 键，带 `version: 2` 的 JSON | 来自 MIoT spec 的能力缓存，不是用户自动化规则 |
+| 已保存的规则与变量 | 网关服务端返回的结构化数据，页面另有内存缓存和未保存编辑状态 | 已认证的 `/centrallinkws/` 加密会话，通过 JSON-RPC 2.0 调用 `/api/getGraphList`、`/api/getGraph`、`/api/getVarScopeList`、`/api/getVarList` 等 |
+| 云端备份与自动备份开关 | 官方 SDK 的 `backupManager`，请求携带 `from: "fds"`，由网关处理 | 同一加密会话的备份接口；不是 DSH 插件的 `settings.json` |
+| DSH 网关接入设置 | 当前 profile 的 `data/plutocrown-xiaomi-gateway/settings.json` | 仅含 `gatewayUrl`、`gatewayDid`、`autoLogin`，授权文件独立保存；不包含自动化规则 |
+
+规则的 SDK 结构是 `{ id, cfg, nodes }`；`cfg` 包含规则配置，前端使用 `enable`、`userData.name` 等字段。本地备份 V2 的 JSON 为 `{ version: 2, rules: [...], variables: { [scope]: { [id]: ... } } }`，旧版也支持规则数组。
+
+官方“备份至本地”生成的 `.bak` 为：`4 字节小端 UTF-8 JSON 长度 + raw DEFLATE(JSON) + 前述完整压缩载荷的 SHA-256（32 字节）`。它是压缩加校验，文件本身并非登录会话密文，可以离线校验、解压并解析，无需操控 iframe。已用官方 SDK 的 `generateBackup` 函数和离线假数据交叉验证封装格式；未读取真实规则。云端备份导出也使用这层封装，但未验证其真实返回 JSON 是否与本地 V2 完全一致。
+
+当前插件仅转发 WebSocket 二进制帧，不解密或提供规则读取 API。在线读取需要独立实现经过登录的只读协议客户端；现有 HTTP 代理不能直接返回规则 JSON。网关入口使用动态端口，浏览器偏好按来源隔离，服务重启换端口后可能呈现为新的偏好存储；设备端规则不依赖这份浏览器存储。
 
 ## Assistant 工作区迁移
 

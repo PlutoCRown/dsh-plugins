@@ -1,3 +1,5 @@
+import { installFrameTheme } from './theme.js';
+
 /** Serialized into the isolated gateway document; no DSH host services. */
 export function installFrame(autoLogin = false): void {
   const NativeSocket = window.WebSocket;
@@ -99,7 +101,8 @@ export function installFrame(autoLogin = false): void {
   }, { once: true });
   void inspect();
 }
-export const frameScript = (autoLogin: boolean): string => `(${installFrame.toString()})(${JSON.stringify(autoLogin)});`;
+export const frameScript = (autoLogin: boolean, parentOrigin = ''): string =>
+  `(${installFrameTheme.toString()})(${JSON.stringify(parentOrigin)});\n(${installFrame.toString()})(${JSON.stringify(autoLogin)});`;
 export function rewriteAsset(source: string): string {
   return source.replace(/\bwindow\.location\.hash\s*=\s*([A-Za-z_$][\w$]*)(?=[\s),;}])/g, 'window.__dshGatewaySetHash($1)');
 }

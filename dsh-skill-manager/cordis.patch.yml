@@ -1,0 +1,3 @@
+- insert:
+    - id: plutocrown-skill-manager
+      name: '@plutocrown/dsh-skill-manager'

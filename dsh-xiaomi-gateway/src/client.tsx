@@ -1,13 +1,76 @@
 import * as React from 'react';
+import { createPortal } from 'react-dom';
+import { IconPersonalizationOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { ClientContext } from './client-types.js';
 import type { Settings, AuthStatus } from './types.js';
+import { readHostTheme } from './theme.js';
 import zh from '../locale/zh.json' with { type: 'json' };
 import en from '../locale/en.json' with { type: 'json' };
 const API = 'api/plutocrown-xiaomi-gateway/';
 const PANEL = 'plutocrown-xiaomi-gateway';
-const css = `.pcg{color:var(--dsw-alias-label-primary);font-size:14px}.pcg-settings{max-width:760px;padding-bottom:32px}.pcg h2{font-size:24px;margin:0 0 8px}.pcg p{line-height:1.65;color:var(--dsw-alias-label-secondary)}.pcg-card{border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,12px);padding:20px;margin:16px 0;background:var(--dsw-alias-settings-card-fill)}.pcg-field{display:grid;gap:8px;margin:14px 0}.pcg input[type=text],.pcg input[type=url]{font:inherit;color:inherit;background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:10px;width:100%;box-sizing:border-box}.pcg button{font:inherit;color:inherit;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);border-radius:8px;padding:8px 14px;cursor:pointer}.pcg button:disabled{opacity:.5;cursor:default}.pcg-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}.pcg input:focus-visible,.pcg button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px}.pcg-toggle{display:flex;align-items:center;gap:10px}.pcg-error{color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;overflow-wrap:anywhere}.pcg-panel{height:100%;min-height:0;box-sizing:border-box;position:relative;padding:0;margin:0}.pcg-anchor{position:absolute;inset:0}.pcg-fab{position:fixed;left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));z-index:2;font:inherit;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);width:40px;height:40px;display:grid;place-items:center;padding:0;border-radius:50%;background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:0 3px 14px #0002;color:var(--dsw-alias-label-secondary)}.pcg-fab:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px}.pcg-fab:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.pcg-dialog{width:min(760px,calc(100vw - 32px));max-height:85dvh;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,12px);padding:24px;background:var(--dsw-alias-bg-layer-2,#fff);color:var(--dsw-alias-label-primary);box-shadow:0 16px 60px #0003}.pcg-dialog::backdrop{background:var(--dsw-alias-bg-mask-1,#0005)}.pcg-dialog-bar{display:flex;justify-content:flex-end;position:sticky;top:0;z-index:1}.pcg-dialog .pcg-settings{padding-bottom:0}.pcg-panel-error{position:absolute;top:14px;left:14px;right:14px;z-index:3;padding:12px 16px;border-radius:10px;background:var(--dsw-alias-bg-layer-2,#fff);box-shadow:0 3px 14px #0002}.pcg-embedded{position:fixed;border:0;background:white;z-index:1;display:none}.pcg-qr{width:240px;max-width:100%;background:white;padding:8px;border-radius:8px}.pcg-hint{font-size:12px;color:var(--dsw-alias-label-tertiary)}@media(max-width:600px){.pcg-card{padding:14px}.pcg input{font-size:16px}}`;
+const css = `
+.pcg { color: var(--dsw-alias-label-primary); font: 14px var(--dsw-font-family); }
+.pcg-settings { max-width: 760px; padding-bottom: 32px; }
+.pcg h2 { font-size: 24px; margin: 0 0 8px; }
+.pcg p { line-height: 1.65; color: var(--dsw-alias-label-secondary); }
+.pcg-card {
+  border: 1px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl); padding: 20px; margin: 16px 0;
+  background: var(--dsw-alias-settings-card-fill);
+}
+.pcg-field { display: grid; gap: 8px; margin: 14px 0; }
+.pcg input[type=text], .pcg input[type=url] {
+  font: inherit; color: inherit; background: var(--dsw-alias-bg-module-platform);
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm);
+  padding: 10px; width: 100%; box-sizing: border-box;
+}
+.pcg button {
+  font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-module-platform); border-radius: var(--dsw-radius-sm);
+  padding: 8px 14px; cursor: pointer;
+}
+.pcg button:disabled { opacity: .5; cursor: default; }
+.pcg-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+.pcg input:focus-visible, .pcg button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 3px;
+}
+.pcg-toggle { display: flex; align-items: center; gap: 10px; }
+.pcg .pcg-error { color: var(--dsw-alias-state-error-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pcg-panel { height: 100%; min-height: 0; box-sizing: border-box; position: relative; padding: 0; margin: 0; }
+.pcg-anchor { position: absolute; inset: 0; }
+.pcg-surface { position: fixed; display: none; z-index: 1; }
+.pcg .pcg-fab {
+  position: absolute; left: max(14px, env(safe-area-inset-left));
+  bottom: max(14px, env(safe-area-inset-bottom)); z-index: 2;
+  width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border-radius: 50%;
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary);
+  box-shadow: 0 3px 14px var(--dsw-alias-bg-mask-2);
+}
+.pcg .pcg-fab:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover-solid); }
+.pcg-dialog {
+  width: min(760px, calc(100vw - 32px)); max-height: 85dvh; box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-xl); padding: 24px;
+  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
+  box-shadow: 0 16px 60px var(--dsw-alias-bg-mask-1);
+}
+.pcg-dialog::backdrop { background: var(--dsw-alias-bg-mask-1); }
+.pcg-dialog-bar { display: flex; justify-content: flex-end; position: sticky; top: 0; z-index: 1; }
+.pcg-dialog .pcg-settings { padding-bottom: 0; }
+.pcg-panel-error {
+  position: absolute; top: 14px; left: 14px; right: 14px; z-index: 3; padding: 12px 16px;
+  border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 3px 14px var(--dsw-alias-bg-mask-2);
+}
+.pcg-embedded {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+  background: var(--dsw-alias-bg-base); color-scheme: inherit;
+}
+.pcg-qr { width: 240px; max-width: 100%; background: white; padding: 8px; border-radius: var(--dsw-radius-sm); }
+.pcg-hint { font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+@media (max-width: 600px) { .pcg-card { padding: 14px; } .pcg input { font-size: 16px; } }
+`;
 
-export const inject = ['slots', 'locale'];
+export const inject = ['slots', 'locale', 'theme'];
 
 export function apply(ctx: ClientContext) {
   ctx.effect(() => ctx.locale.register(PANEL, { zh, en }));
@@ -27,47 +90,45 @@ export function apply(ctx: ClientContext) {
     if (!response.ok) throw new Error(value.error ?? `HTTP ${response.status}`);
     return value;
   }
-  // The iframe stays attached to body for this plugin lifetime. Moving an
-  // iframe between panel mounts would reload it and discard its secure session.
+  // Keep one surface attached for this plugin lifetime. Moving its iframe
+  // between panel mounts would reload the gateway and discard its secure session.
+  const surface = document.createElement('div');
+  surface.className = 'pcg pcg-surface';
+  document.body.append(surface);
   let frame: HTMLIFrameElement | undefined,
     session:
       | {
-          url: string;
-          token: string;
-        }
+        url: string;
+        token: string;
+      }
       | undefined;
   let generation = 0,
     activeAnchor: HTMLElement | null = null;
-  let openSettings: (() => void) | undefined;
-  // Keep the floating control beside the retained iframe at the body level;
-  // host layout stacking contexts must not put it behind the embedded page.
-  const settingsButton = document.createElement('button');
-  settingsButton.type = 'button';
-  settingsButton.className = 'pcg-fab';
-  settingsButton.title = t('openSettings');
-  settingsButton.setAttribute('aria-label', t('openSettings'));
-  settingsButton.style.display = 'none';
-  settingsButton.innerHTML =
-    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM9 3l-.6 2-1.8 1-2-.4-2 3.5L4 10.6v2.8l-1.4 1.5 2 3.5 2-.4 1.8 1L9 21h6l.6-2 1.8-1 2 .4 2-3.5-1.4-1.5v-2.8l1.4-1.5-2-3.5-2 .4-1.8-1L15 3Z"/></svg>';
-  settingsButton.addEventListener('click', () => openSettings?.());
-  document.body.append(settingsButton);
+  let themeFrame: number | undefined;
+  const sendTheme = () => {
+    if (!frame || !session) return;
+    frame.contentWindow?.postMessage({
+      type: 'dsh-gateway-theme', theme: readHostTheme(
+        ctx.theme.getTheme().active.colorScheme, getComputedStyle(document.body),
+      )
+    }, new URL(session.url).origin);
+  };
+  // Read computed tokens after the native presenter has applied the theme event.
+  const scheduleTheme = () => {
+    if (themeFrame !== undefined) cancelAnimationFrame(themeFrame);
+    themeFrame = requestAnimationFrame(() => { themeFrame = undefined; sendTheme(); });
+  };
+  ctx.effect(() => ctx.on('theme/change', scheduleTheme));
   const position = () => {
     if (!activeAnchor) return;
     const rect = activeAnchor.getBoundingClientRect();
-    Object.assign(settingsButton.style, {
-      display: rect.width > 0 && rect.height > 0 ? 'grid' : 'none',
-      top: `${rect.bottom - 54}px`,
-      left: `${rect.left + 14}px`,
-      bottom: 'auto',
+    Object.assign(surface.style, {
+      display: rect.width > 0 && rect.height > 0 ? 'block' : 'none',
+      top: `${rect.top}px`,
+      left: `${rect.left}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
     });
-    if (frame)
-      Object.assign(frame.style, {
-        display: rect.width > 0 && rect.height > 0 ? 'block' : 'none',
-        top: `${rect.top}px`,
-        left: `${rect.left}px`,
-        width: `${rect.width}px`,
-        height: `${rect.height}px`,
-      });
   };
   async function resetFrame(): Promise<void> {
     generation++;
@@ -75,7 +136,7 @@ export function apply(ctx: ClientContext) {
     frame = undefined;
     const old = session;
     session = undefined;
-    if (old) await api('release', { token: old.token }).catch(() => {});
+    if (old) await api('release', { token: old.token }).catch(() => { });
   }
   async function ensureFrame(): Promise<void> {
     if (frame) {
@@ -88,7 +149,7 @@ export function apply(ctx: ClientContext) {
         token: string;
       }>('session', {});
     if (lifetime.signal.aborted || version !== generation) {
-      void api('release', { token: next.token }).catch(() => {});
+      void api('release', { token: next.token }).catch(() => { });
       return;
     }
     session = next;
@@ -98,17 +159,18 @@ export function apply(ctx: ClientContext) {
     frame.referrerPolicy = 'no-referrer';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-downloads');
     frame.src = next.url;
-    document.body.append(frame);
+    surface.append(frame);
     position();
   }
   const receive = (event: MessageEvent) => {
     if (
       event.source !== frame?.contentWindow ||
       !session ||
-      event.origin !== new URL(session.url).origin ||
-      event.data?.type !== 'dsh-gateway-ready'
+      event.origin !== new URL(session.url).origin
     )
       return;
+    if (event.data?.type === 'dsh-gateway-theme-ready') { sendTheme(); return; }
+    if (event.data?.type !== 'dsh-gateway-ready') return;
     frame.contentWindow?.postMessage(
       { type: 'dsh-gateway-activate', token: session.token },
       event.origin,
@@ -120,24 +182,29 @@ export function apply(ctx: ClientContext) {
       .then(() => {
         if (activeAnchor) return ensureFrame();
       })
-      .catch(() => {});
+      .catch(() => { });
   };
   window.addEventListener('plutocrown-gateway-settings', saved);
-  function Icon(props: { size?: number }) {
+  function Icon(props: { size?: number; strokeWidth?: number }) {
     return (
       <svg
         width={props.size ?? 20}
         height={props.size ?? 20}
-        viewBox="0 0 24 24"
+        viewBox="0 0 16 16"
         fill="none"
         stroke="currentColor"
-        strokeWidth={1.6}
+        strokeWidth={props.strokeWidth ?? 1}
+        strokeLinecap="round"
+        strokeLinejoin="round"
         aria-hidden={true}
       >
-        <rect x={5} y={7} width={14} height={13} rx={3} />
-        <path d="M9 7V4m6 3V4M9 12h6m-6 4h2m3 0h1" />
+        <rect x={2.5} y={4.5} width={11} height={9} rx={2} />
+        <path d="M5.5 4.5v-2m5 2v-2M5.5 8h5m-5 2.5h1m3 0h1" />
       </svg>
     );
+  }
+  function SettingsIcon({ size }: { size: number }) {
+    return <Icon size={size} strokeWidth={1.3} />;
   }
   function Panel() {
     const anchor = React.useRef<HTMLDivElement>(null),
@@ -146,7 +213,6 @@ export function apply(ctx: ClientContext) {
       [settingsOpen, setSettingsOpen] = React.useState(false);
     React.useEffect(() => {
       activeAnchor = anchor.current;
-      openSettings = () => setSettingsOpen(true);
       position();
       const observer = new ResizeObserver(position);
       if (activeAnchor) observer.observe(activeAnchor);
@@ -155,9 +221,7 @@ export function apply(ctx: ClientContext) {
       void ensureFrame().catch((e) => setError(e instanceof Error ? e.message : String(e)));
       return () => {
         activeAnchor = null;
-        openSettings = undefined;
-        settingsButton.style.display = 'none';
-        if (frame) frame.style.display = 'none';
+        surface.style.display = 'none';
         observer.disconnect();
         window.removeEventListener('resize', position);
         window.removeEventListener('scroll', position, true);
@@ -173,28 +237,42 @@ export function apply(ctx: ClientContext) {
     return (
       <div className="pcg pcg-panel">
         <div className="pcg-anchor" ref={anchor} />
-        {error && (
-          <p className="pcg-error pcg-panel-error" role="alert">
-            {error}
-          </p>
-        )}
-        <dialog
-          ref={dialog}
-          className="pcg pcg-dialog"
-          aria-label={t('openSettings')}
-          onClose={() => setSettingsOpen(false)}
-        >
-          <div className="pcg-dialog-bar">
+        {createPortal(
+          <>
             <button
               type="button"
-              onClick={() => setSettingsOpen(false)}
-              aria-label={t('closeSettings')}
+              className="pcg-fab"
+              title={t('openSettings')}
+              aria-label={t('openSettings')}
+              onClick={() => setSettingsOpen(true)}
             >
-              {t('closeSettings')}
+              <IconPersonalizationOutlineMedium size={20} />
             </button>
-          </div>
-          {settingsOpen && <SettingsPanel />}
-        </dialog>
+            {error && (
+              <p className="pcg-error pcg-panel-error" role="alert">
+                {error}
+              </p>
+            )}
+            <dialog
+              ref={dialog}
+              className="pcg pcg-dialog"
+              aria-label={t('openSettings')}
+              onClose={() => setSettingsOpen(false)}
+            >
+              <div className="pcg-dialog-bar">
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  aria-label={t('closeSettings')}
+                >
+                  {t('closeSettings')}
+                </button>
+              </div>
+              {settingsOpen && <SettingsPanel />}
+            </dialog>
+          </>,
+          surface,
+        )}
       </div>
     );
   }
@@ -237,7 +315,7 @@ export function apply(ctx: ClientContext) {
       const timer = setInterval(() => {
         void api<AuthStatus>('status', undefined, poll.signal)
           .then(setStatus)
-          .catch(() => {});
+          .catch(() => { });
       }, 1000);
       return () => {
         poll.abort();
@@ -307,7 +385,6 @@ export function apply(ctx: ClientContext) {
             </section>
             <section className="pcg-card">
               <h3>{t('account')}</h3>
-              <p className="pcg-hint">{t('accountHint')}</p>
               <p role="status">{status?.authorized ? t('authorized') : t('notAuthorized')}</p>
               <div className="pcg-actions">
                 <button
@@ -387,13 +464,12 @@ export function apply(ctx: ClientContext) {
     ),
   );
   ctx.slots.inject('settings.section.icon', () =>
-    ctx.slots.register({ name: 'settings.section.icon', id: PANEL }, Icon),
+    ctx.slots.register({ name: 'settings.section.icon', id: PANEL }, SettingsIcon),
   );
   ctx.effect(() => () => {
     lifetime.abort();
-    frame?.remove();
-    settingsButton.remove();
-    openSettings = undefined;
+    if (themeFrame !== undefined) cancelAnimationFrame(themeFrame);
+    surface.remove();
     activeAnchor = null;
     window.removeEventListener('message', receive);
     window.removeEventListener('plutocrown-gateway-settings', saved);

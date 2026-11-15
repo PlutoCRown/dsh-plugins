@@ -7,7 +7,7 @@
 要求 DSH `>=0.2.2-rc.1`、Node `>=22`，同时满足 DSH 自身的 Node 要求。安装已构建的发布包即可，不需要 Python、mifit、Bun、TypeScript、Assistant 仓库或独立授权服务器：
 
 ```sh
-dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-xiaomi-wearable-health-0.1.0.tgz
+dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-xiaomi-wearable-health-0.1.1.tgz
 ```
 
 重新加载 Web host 并刷新页面，打开 **设置 → 小米穿戴健康**。选择账号服务区域和数据日历时区，保存后点击 **获取登录二维码**，使用小米或小米运动健康 App 确认；也可以手动打开官方登录页。登录只在用户点击后发起。小米要求额外验证时，设置页提供官方验证入口，完成后重新扫码。
@@ -45,4 +45,4 @@ cd dsh-xiaomi-wearable-health
 bun run verify:host /path/to/dsh/runtime/node_modules
 ```
 
-生成独立归档 `artifacts/plutocrown-dsh-xiaomi-wearable-health-0.1.0.tgz`。离线测试使用合成账号和响应，覆盖独立 Java 签名向量、续期保存、取消、隔离、分页异常、新鲜度、时区和睡眠映射；临时 DSH 验证不调用真实 AI、账号或设备。协议移植来源与 MIT 授权见 `THIRD_PARTY_NOTICES`。本仓库操作不会自动发布 npm。
+生成独立归档 `artifacts/plutocrown-dsh-xiaomi-wearable-health-0.1.1.tgz`。离线测试使用合成账号和响应，覆盖独立 Java 签名向量、续期保存、取消、隔离、分页异常、新鲜度、时区和睡眠映射；临时 DSH 验证不调用真实 AI、账号或设备。协议移植来源与 MIT 授权见 `THIRD_PARTY_NOTICES`。本仓库操作不会自动发布 npm。

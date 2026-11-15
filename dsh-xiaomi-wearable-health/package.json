@@ -1,6 +1,6 @@
 {
   "name": "@plutocrown/dsh-xiaomi-wearable-health",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "license": "MIT",
   "description": "小米运动健康扫码登录、已同步心率与睡眠历史，原生 TypeScript DSH 插件。",

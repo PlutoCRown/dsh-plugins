@@ -80,6 +80,20 @@ export function apply(ctx) {
   const value = await settings.json() as { readOnly: boolean; home: string; pushToken?: string };
   assert.equal(value.readOnly, true); assert.equal(value.home, join(sandbox, 'mock-backend')); assert.equal(value.pushToken, undefined);
   const headers = { Cookie: cookie, Origin: base, 'Content-Type': 'application/json' };
+  const serverApi = `${base}/api/plutocrown-miloco/server`;
+  const serverStatus = await fetch(serverApi, { headers }); assert.equal(serverStatus.status, 200);
+  const serverView = await serverStatus.json() as { installed: boolean; running: boolean; policy: { mode: string } };
+  assert.equal(serverView.installed, false); assert.equal(serverView.running, false); assert.equal(serverView.policy.mode, 'external');
+  for (const rejectedHeaders of [{ 'Content-Type': 'application/json' }, { ...headers, Origin: 'https://untrusted.test' }]) {
+    const blocked = await fetch(serverApi + '/action', { method: 'POST', headers: rejectedHeaders, body: JSON.stringify({ action: 'install' }) });
+    assert.notEqual(blocked.status, 200);
+  }
+  const unsupported = await fetch(serverApi, { method: 'POST', headers, body: JSON.stringify({ ref: '--upload-pack=untrusted' }) });
+  assert.equal(unsupported.status, 400);
+  const forbidden = await fetch(serverApi + '/action', { method: 'POST', headers, body: JSON.stringify({ action: 'exec', command: 'untrusted' }) });
+  assert.equal(forbidden.status, 400);
+  const untouchedServer = await fetch(serverApi, { headers }).then(value => value.json()) as { installed: boolean; busy: boolean; phase: string };
+  assert.equal(untouchedServer.installed, false); assert.equal(untouchedServer.busy, false); assert.equal(untouchedServer.phase, 'idle');
   for (const blockedHeaders of [{ 'Content-Type': 'application/json' }, { ...headers, Origin: 'https://untrusted.test' }]) {
     const blocked = await fetch(`${base}/api/plutocrown-miloco/auth/start`, { method: 'POST', headers: blockedHeaders, body: '{}' });
     assert.notEqual(blocked.status, 200);

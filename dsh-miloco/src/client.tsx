@@ -1,10 +1,13 @@
 import * as React from 'react';
+import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives';
+import { ServerPanel, serverZh, serverEn } from './server-panel.js';
 import type { ClientContext } from './client-types.js';
 import type { AccountStatus, AuthorizationFlow, Settings, TargetSelection } from './types.js';
 type PublicSettings = Omit<Settings, 'pushToken'> & {
   pushTokenSet: boolean;
 };
 const zh = {
+  ...serverZh,
   title: 'Miloco 米家',
   subtitle: '将米家设备和自动化接入当前 DSH，供各会话使用。',
   connection: '本机 Miloco 与米家账号',
@@ -52,6 +55,7 @@ const zh = {
     '在普通会话中加载 miloco-devices 或 mihome-automation 技能，即可查询米家设备或自动化。米家 App 自动化与 Miloco 内部规则分别管理。',
 };
 const en = {
+  ...serverEn,
   title: 'Miloco · Mi Home',
   subtitle: 'Connect Mi Home devices and automations for use across DSH conversations.',
   connection: 'Local Miloco and Mi Home account',
@@ -101,12 +105,22 @@ const en = {
     'Load miloco-devices or mihome-automation in a regular conversation to query Mi Home devices or automations. Mi Home App automations are separate from Miloco internal rules.',
 };
 const css = `
-.pcm-session-control{display:inline-flex;align-items:center}.pcm-session-target{display:inline-grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--dsw-radius-md,6px);cursor:pointer;background:transparent;color:var(--dsw-alias-label-secondary)}.pcm-session-target:hover{background:var(--dsw-alias-interactive-bg-hover)}.pcm-session-target[aria-pressed=true]{color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-module-platform)}.pcm-session-target:disabled{opacity:.5;cursor:wait}.pcm-session-target[data-error=true]{color:var(--dsw-alias-state-error-primary)}.pcm-session-target:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}.pcm-session-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.pcm{max-width:760px;color:var(--dsw-alias-label-primary);padding-bottom:32px}.pcm *{box-sizing:border-box}.pcm h2{font-size:24px;margin:0 0 8px}.pcm p{color:var(--dsw-alias-label-secondary);line-height:1.65;margin:8px 0;font-size:14px}.pcm-card{border:.5px solid var(--dsw-alias-settings-card-stroke);background:var(--dsw-alias-settings-card-fill);border-radius:var(--dsw-radius-xl);padding:20px;margin-top:16px}.pcm h3{font-size:16px;margin:0 0 16px}.pcm-field{display:grid;gap:7px;margin:14px 0;font-size:14px}.pcm input[type=text],.pcm input[type=url],.pcm textarea{width:100%;font:inherit;color:inherit;background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);padding:10px 12px}.pcm-toggle{display:flex;align-items:center;gap:10px;font-size:14px;line-height:1.5}.pcm input[type=checkbox]{accent-color:var(--dsw-alias-state-business-primary);width:17px;height:17px}.pcm-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}.pcm button{font:inherit;font-size:14px;cursor:pointer;color:inherit;background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);padding:9px 15px}.pcm button:disabled{opacity:.5;cursor:default}.pcm button:hover:enabled{background:var(--dsw-alias-interactive-bg-hover)}.pcm .pcm-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);border-color:transparent}.pcm input:focus-visible,.pcm textarea:focus-visible,.pcm a:focus-visible,.pcm button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px}.pcm-notice{padding:12px 14px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:16px}.pcm-error{color:var(--dsw-alias-state-error-primary)}.pcm textarea{resize:vertical;min-height:100px}.pcm a{color:var(--dsw-alias-state-business-primary);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}.pcm-authorization{margin-top:16px;padding-top:12px;border-top:.5px solid var(--dsw-alias-settings-card-stroke)}.pcm .pcm-hint{font-size:12px;color:var(--dsw-alias-label-tertiary)}@media(max-width:600px){.pcm-card{padding:16px}.pcm input[type=text],.pcm input[type=url],.pcm textarea{font-size:16px}.pcm h2{font-size:21px}}
+.pcm-session-control{display:inline-flex;align-items:center}.pcm-session-target{width:28px;padding:0;flex:none;color:var(--dsw-alias-label-secondary)}.pcm-session-target[aria-pressed=true]{color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-module-platform)}.pcm-session-target[data-error=true]{color:var(--dsw-alias-state-error-primary)}.pcm-session-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pcm{max-width:760px;color:var(--dsw-alias-label-primary);padding-bottom:32px}.pcm *{box-sizing:border-box}.pcm h2{font-size:24px;margin:0 0 8px}.pcm p{color:var(--dsw-alias-label-secondary);line-height:1.65;margin:8px 0;font-size:14px}.pcm-card{border:.5px solid var(--dsw-alias-settings-card-stroke);background:var(--dsw-alias-settings-card-fill);border-radius:var(--dsw-radius-xl);padding:20px;margin-top:16px}.pcm h3{font-size:16px;margin:0 0 16px}.pcm-field{display:grid;gap:7px;margin:14px 0;font-size:14px}.pcm input[type=text],.pcm input[type=url],.pcm input[type=number],.pcm select,.pcm textarea{width:100%;font:inherit;color:inherit;background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);padding:10px 12px}.pcm-toggle{display:flex;align-items:center;gap:10px;font-size:14px;line-height:1.5}.pcm input[type=checkbox]{accent-color:var(--dsw-alias-state-business-primary);width:17px;height:17px}.pcm-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}.pcm button{font:inherit;font-size:14px;cursor:pointer;color:inherit;background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);padding:9px 15px}.pcm button:disabled{opacity:.5;cursor:default}.pcm button:hover:enabled{background:var(--dsw-alias-interactive-bg-hover)}.pcm .pcm-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);border-color:transparent}.pcm input:focus-visible,.pcm textarea:focus-visible,.pcm a:focus-visible,.pcm button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px}.pcm-notice{padding:12px 14px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform);white-space:pre-wrap;overflow-wrap:anywhere;margin-top:16px}.pcm-error{color:var(--dsw-alias-state-error-primary)}.pcm textarea{resize:vertical;min-height:100px}.pcm a{color:var(--dsw-alias-state-business-primary);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}.pcm-authorization{margin-top:16px;padding-top:12px;border-top:.5px solid var(--dsw-alias-settings-card-stroke)}.pcm .pcm-hint{font-size:12px;color:var(--dsw-alias-label-tertiary)}@media(max-width:600px){.pcm-card{padding:16px}.pcm input[type=text],.pcm input[type=url],.pcm input[type=number],.pcm select,.pcm textarea{font-size:16px}.pcm h2{font-size:21px}}
 `;
 const NS = 'plutocrown.miloco';
 
 export const inject = ['slots', 'locale'];
+
+function SettingsIcon({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 7.25 8 2l6 5.25V14H2Z" />
+      <circle cx="8" cy="10" r="1" />
+      <path d="M5.5 8.25a3.5 3.5 0 0 0 0 3.5m5-3.5a3.5 3.5 0 0 1 0 3.5" />
+    </svg>
+  );
+}
 
 export function apply(ctx: ClientContext) {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }));
@@ -193,31 +207,35 @@ export function apply(ctx: ClientContext) {
       error || t(selected ? (target?.pushEnabled ? 'selectedTarget' : 'targetOff') : 'setTarget');
     return (
       <span className="pcm-session-control">
-        <button
-          type="button"
-          className="pcm-session-target"
-          aria-label={label}
-          title={label}
-          aria-pressed={selected}
-          aria-busy={busy}
-          disabled={busy || !sessionId}
-          data-error={Boolean(error)}
-          onClick={() => void choose()}
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            aria-hidden="true"
-          >
-            <path d="m3 10 9-7 9 7v10H3Z" strokeLinejoin="round" />
-            <circle cx="12" cy="13" r="2" fill={selected ? 'currentColor' : 'none'} />
-            <path d="M8 17a5.7 5.7 0 0 1 0-8m8 0a5.7 5.7 0 0 1 0 8" strokeLinecap="round" />
-          </svg>
-        </button>
+        <Tooltip label={label} side="bottom" align="end" portal>
+          <span className="pcm-session-control">
+            <Button
+              type="button"
+              size="sm"
+              className="pcm-session-target"
+              aria-label={label}
+              aria-pressed={selected}
+              aria-busy={busy}
+              disabled={busy || !sessionId}
+              data-error={Boolean(error)}
+              onClick={() => void choose()}
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                aria-hidden="true"
+              >
+                <path d="m3 10 9-7 9 7v10H3Z" strokeLinejoin="round" />
+                <circle cx="12" cy="13" r="2" fill={selected ? 'currentColor' : 'none'} />
+                <path d="M8 17a5.7 5.7 0 0 1 0-8m8 0a5.7 5.7 0 0 1 0 8" strokeLinecap="round" />
+              </svg>
+            </Button>
+          </span>
+        </Tooltip>
         <span className="pcm-session-announcement" role={error ? 'alert' : 'status'}>
           {error || (selected ? t('targetSaved') : '')}
         </span>
@@ -332,6 +350,7 @@ export function apply(ctx: ClientContext) {
       <div className="pcm">
         <h2>{t('title')}</h2>
         <p>{t('subtitle')}</p>
+        <ServerPanel request={request} t={t} />
         {!settings && (
           <p role="status">{busy ? t('loading') : <button onClick={load}>{t('retry')}</button>}</p>
         )}
@@ -525,5 +544,8 @@ export function apply(ctx: ClientContext) {
       { name: 'conversation.session.header.utilities', id: 'plutocrown-miloco-target', order: 45 },
       SessionTargetButton,
     ),
+  );
+  ctx.slots.inject('settings.section.icon', () =>
+    ctx.slots.register({ name: 'settings.section.icon', id: 'plutocrown-miloco' }, SettingsIcon),
   );
 }

@@ -86,7 +86,7 @@ export class GatewayProxy {
         if (url.hostname !== CDN || !url.pathname.startsWith('/mijia-tob/prod/ai-config/') || url.search || url.hash || !url.pathname.endsWith('.js')) return all;
         url.protocol = 'https:'; const key = Buffer.from(url.href).toString('base64url'); this.assets.set(key, url.href); return before + '/asset/' + key + after;
       });
-      html = html.replace('<head>', `<head><script>${frameScript(settings.autoLogin).replace(/<\/script/gi, '<\\/script')}</script>`);
+      html = html.replace('<head>', `<head><script>${frameScript(settings.autoLogin, view.parent).replace(/<\/script/gi, '<\\/script')}</script>`);
       res.end(html); return;
     }
     if (!view) { this.reply(res, 401, { error: '请从 DSH 侧边栏打开网关。' }); return; }

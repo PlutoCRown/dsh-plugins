@@ -21,6 +21,5 @@
   "expired": "二维码已过期，请重新连接。",
   "openSettings": "小米网关设置",
   "closeSettings": "关闭设置",
-  "reconnected": "已重新连接网关。",
-  "accountHint": "使用米家 App 扫码授权，插件直接完成登录，无需安装 Python。"
+  "reconnected": "已重新连接网关。"
 }

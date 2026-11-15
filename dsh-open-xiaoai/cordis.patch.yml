@@ -1,0 +1,3 @@
+- insert:
+    - id: plutocrown-open-xiaoai
+      name: '@plutocrown/dsh-open-xiaoai'

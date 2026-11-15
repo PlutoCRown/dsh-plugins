@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Skills",
+    "description": "Manage skills per mode from Settings: switches, import, the store, and usage. Forked from dsh-mode-skills and rewritten."
+  }
+}

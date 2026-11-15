@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Skill 管理",
+    "description": "在设置里按模式开关 Skill，并导入、查看商城和使用情况。从 dsh-mode-skills fork，界面和实现已重写。"
+  }
+}

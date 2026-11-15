@@ -5,9 +5,12 @@
   "workspaces": [
     "dsh-adb-connect",
     "dsh-miloco",
+    "dsh-open-xiaoai",
     "dsh-plugin-audit",
+    "dsh-plugin-tts",
     "dsh-xiaomi-gateway",
-    "dsh-xiaomi-wearable-health"
+    "dsh-xiaomi-wearable-health",
+    "dsh-skill-manager"
   ],
   "packageManager": "bun@1.4.4",
   "engines": {

@@ -34,7 +34,14 @@ export const inject = ['slots', 'locale'];
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }));
   const t = ctx.locale.bind(NS);
-  function Icon() { return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M20.8 4.6c-2.4-2.4-6.3-1.5-8.8 1.3C9.5 3.1 5.6 2.2 3.2 4.6.6 7.2 2.1 11.6 5 14.5l7 6.2 7-6.2c2.9-2.9 4.4-7.3 1.8-9.9Z"/><path d="M3 11h4l2-4 4 9 2-5h6"/></svg>; }
+  function Icon({ size }: { size: number }) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+        <path d="M20.8 4.6c-2.4-2.4-6.3-1.5-8.8 1.3C9.5 3.1 5.6 2.2 3.2 4.6.6 7.2 2.1 11.6 5 14.5l7 6.2 7-6.2c2.9-2.9 4.4-7.3 1.8-9.9Z"/>
+        <path d="M3 11h4l2-4 4 9 2-5h6"/>
+      </svg>
+    );
+  }
   function Panel() {
     const [view, setView] = React.useState<View | null>(null), [settings, setSettings] = React.useState<Settings | null>(null);
     const [busy, setBusy] = React.useState(false), [error, setError] = React.useState(''), [days, setDays] = React.useState(3);
