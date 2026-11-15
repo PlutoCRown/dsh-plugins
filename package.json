@@ -1,0 +1,33 @@
+{
+  "name": "@plutocrown/dsh-plugins-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "dsh-adb-connect",
+    "dsh-miloco",
+    "dsh-plugin-audit",
+    "dsh-xiaomi-gateway",
+    "dsh-xiaomi-wearable-health"
+  ],
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "bun": ">=1.4.4"
+  },
+  "scripts": {
+    "check": "bun tooling/run.ts check",
+    "test": "bun tooling/run.ts test",
+    "build": "bun tooling/run.ts build",
+    "validate": "bun tooling/run.ts validate",
+    "pack": "bun tooling/run.ts pack",
+    "verify:package": "bun tooling/run.ts verify:package",
+    "verify": "bun tooling/run.ts verify"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4",
+    "@types/qrcode": "1.5.5",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "@types/ws": "8.18.1",
+    "typescript": "7.1.0-beta"
+  }
+}

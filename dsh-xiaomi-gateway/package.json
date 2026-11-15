@@ -1,0 +1,71 @@
+{
+  "name": "@plutocrown/dsh-xiaomi-gateway",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "在 DSH 侧边栏内使用小米网关自动化极客版，独立管理米家授权与可选自动登录。",
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "check": "bun ../tooling/run.ts check",
+    "test": "bun ../tooling/run.ts test",
+    "build": "bun ../tooling/run.ts build",
+    "validate": "bun ../tooling/run.ts validate",
+    "pack": "bun ../tooling/run.ts archive",
+    "verify:package": "bun ../tooling/run.ts verify:package",
+    "verify": "bun ../tooling/run.ts verify",
+    "prepack": "bun ../tooling/run.ts validate",
+    "verify:host": "bun run scripts/verify-host.ts"
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.1"
+  },
+  "dependencies": {
+    "ws": "8.22.1",
+    "qrcode": "1.5.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "dshBuild": {
+    "nodeEntries": [
+      "index",
+      "store",
+      "auth",
+      "cloud",
+      "proxy",
+      "frame",
+      "types"
+    ]
+  }
+}

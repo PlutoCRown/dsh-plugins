@@ -1,0 +1,83 @@
+{
+  "name": "@plutocrown/dsh-miloco",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "米家设备、米家自动化与 Miloco 事件接入 DeepSeek Harness。",
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "import": "./dist/tools.js"
+    },
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./automation": {
+      "types": "./dist/automation.d.ts",
+      "import": "./dist/automation.js"
+    }
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "skills",
+    "README.md"
+  ],
+  "scripts": {
+    "check": "bun ../tooling/run.ts check",
+    "test": "bun ../tooling/run.ts test",
+    "build": "bun ../tooling/run.ts build",
+    "validate": "bun ../tooling/run.ts validate",
+    "pack": "bun ../tooling/run.ts archive",
+    "verify:package": "bun ../tooling/run.ts verify:package",
+    "verify": "bun ../tooling/run.ts verify",
+    "prepack": "bun ../tooling/run.ts validate",
+    "verify:host": "bun run scripts/verify-host.ts"
+  },
+  "engines": {
+    "node": ">=22.13",
+    "dsh": ">=0.2.2-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "dshBuild": {
+    "nodeEntries": [
+      "index",
+      "tools",
+      "store",
+      "push",
+      "session-target",
+      "webhook",
+      "runtime",
+      "backend",
+      "auth",
+      "cloud",
+      "automation",
+      "automation-cli",
+      "types"
+    ],
+    "packageChecks": "scripts/verify-resources.ts"
+  }
+}

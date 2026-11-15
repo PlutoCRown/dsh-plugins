@@ -1,0 +1,3 @@
+- insert:
+    - id: plutocrown-xiaomi-gateway
+      name: "@plutocrown/dsh-xiaomi-gateway"

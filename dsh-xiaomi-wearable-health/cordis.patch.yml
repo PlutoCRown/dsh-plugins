@@ -1,0 +1,7 @@
+- insert:
+    - id: plutocrown-xiaomi-wearable-health
+      name: "@plutocrown/dsh-xiaomi-wearable-health"
+    - id: plutocrown-xiaomi-wearable-health-tools
+      name: "@plutocrown/dsh-xiaomi-wearable-health/tools"
+- id: tool-skill
+  disabled: false

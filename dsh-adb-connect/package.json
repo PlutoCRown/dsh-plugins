@@ -1,0 +1,53 @@
+{
+  "name": "@plutocrown/dsh-adb-connect",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ADB 二维码。将已验证的手机连接信息送入打开配对弹窗的会话。",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "check": "bun ../tooling/run.ts check",
+    "test": "bun ../tooling/run.ts test",
+    "build": "bun ../tooling/run.ts build",
+    "validate": "bun ../tooling/run.ts validate",
+    "pack": "bun ../tooling/run.ts archive",
+    "verify:package": "bun ../tooling/run.ts verify:package",
+    "verify": "bun ../tooling/run.ts verify",
+    "prepack": "bun ../tooling/run.ts validate"
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.1"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-commands",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  },
+  "dshBuild": {
+    "nodeEntries": [
+      "index"
+    ],
+    "bundleHost": true,
+    "clientEntry": "src/client-entry.ts",
+    "verifyClient": "scripts/verify-client.ts"
+  }
+}

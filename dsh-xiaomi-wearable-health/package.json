@@ -1,0 +1,78 @@
+{
+  "name": "@plutocrown/dsh-xiaomi-wearable-health",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "小米运动健康扫码登录、已同步心率与睡眠历史，原生 TypeScript DSH 插件。",
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "import": "./dist/tools.js"
+    },
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "skills",
+    "README.md",
+    "THIRD_PARTY_NOTICES"
+  ],
+  "scripts": {
+    "check": "bun ../tooling/run.ts check",
+    "test": "bun ../tooling/run.ts test",
+    "build": "bun ../tooling/run.ts build",
+    "validate": "bun ../tooling/run.ts validate",
+    "pack": "bun ../tooling/run.ts archive",
+    "verify:package": "bun ../tooling/run.ts verify:package",
+    "verify": "bun ../tooling/run.ts verify",
+    "prepack": "bun ../tooling/run.ts validate",
+    "verify:host": "bun run scripts/verify-host.ts"
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.1"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "dshBuild": {
+    "nodeEntries": [
+      "index",
+      "tools",
+      "types",
+      "crypto",
+      "store",
+      "account",
+      "cloud",
+      "health",
+      "service",
+      "regions"
+    ]
+  }
+}
