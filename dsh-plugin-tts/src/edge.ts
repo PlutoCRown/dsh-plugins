@@ -201,30 +201,45 @@ main().catch(function (e) {
   process.exit(1);
 });`;
 
-
 /** Synthesize one text/voice pair; resolves with the absolute MP3 path. */
 export function synthesize(text, voice, prosody) {
   return new Promise((resolve, reject) => {
-    const outPath = path.join(os.tmpdir(), `dsh-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp3`);
+    const outPath = path.join(
+      os.tmpdir(),
+      `dsh-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp3`,
+    );
     const p = prosody || {};
-    const argv = ['-e', WORKER_SRC, '--', voice,
+    const argv = [
+      '-e',
+      WORKER_SRC,
+      '--',
+      voice,
       String(p.rate || 'default'),
       String(p.pitch || 'default'),
-      String(p.volume || 'default')];
+      String(p.volume || 'default'),
+    ];
     const child = spawn(process.execPath, argv, {
-      stdio: ['pipe', 'pipe', 'pipe']
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
-    child.stdout.on('data', (d) => { stdout += String(d); });
-    child.stderr.on('data', (d) => { stderr += String(d); });
+    child.stdout.on('data', (d) => {
+      stdout += String(d);
+    });
+    child.stderr.on('data', (d) => {
+      stderr += String(d);
+    });
     // Worker worst case: 20s attempt + 0.8s backoff + 20s retry ≈ 41s.
     // Kill above that so a blackholed endpoint can't hang /speak for a minute.
-    // Other providers (rvc/index/cosy/cloud) keep their own long timeouts.
+    // Other providers (index/cosy/cloud) keep their own long timeouts.
     const timer = setTimeout(() => {
       timedOut = true;
-      try { child.kill(); } catch (e) { /* already gone */ }
+      try {
+        child.kill();
+      } catch (e) {
+        /* already gone */
+      }
     }, 45000);
     child.on('error', (e) => {
       clearTimeout(timer);
@@ -233,11 +248,22 @@ export function synthesize(text, voice, prosody) {
     child.on('close', (code) => {
       clearTimeout(timer);
       if (timedOut) {
-        reject(new Error('TTS worker timeout (45s): Edge 端点无响应，已重试一次；请检查网络/代理后重试'));
+        reject(
+          new Error(
+            'TTS worker timeout (45s): Edge 端点无响应，已重试一次；请检查网络/代理后重试',
+          ),
+        );
         return;
       }
       if (code !== 0) {
-        reject(new Error('TTS worker exited ' + code + ': ' + (stderr.trim() || stdout.trim() || 'no output')));
+        reject(
+          new Error(
+            'TTS worker exited ' +
+              code +
+              ': ' +
+              (stderr.trim() || stdout.trim() || 'no output'),
+          ),
+        );
         return;
       }
       const m = stdout.match(/^OK (.+)$/m);
@@ -250,10 +276,12 @@ export function synthesize(text, voice, prosody) {
         // Success-after-retry: worth one info line so "slow but recovered"
         // is distinguishable from plain "slow" in the exported log.
         recordHostError({
-          provider: 'edge-tts', voice,
+          provider: 'edge-tts',
+          voice,
           textLen: String(text).length,
-          stage: 'edge-retry', kind: 'info',
-          error: 'retries=' + rt.count + ' lastErr=' + rt.last
+          stage: 'edge-retry',
+          kind: 'info',
+          error: 'retries=' + rt.count + ' lastErr=' + rt.last,
         });
       }
       resolve(m[1]);
@@ -261,7 +289,6 @@ export function synthesize(text, voice, prosody) {
     child.stdin.end(text);
   });
 }
-
 
 // Retry gate for Edge synthesis errors (mirrors isHardWorkerError inside
 // WORKER_SRC, which runs in a separate `node -e` process and can't be
@@ -271,7 +298,6 @@ export function isHardEdgeWorkerError(msg) {
   return /40[013]|1007|unsupported voice|empty text/i.test(String(msg || ''));
 }
 
-
 // The worker announces transient-failure retries as `RETRY <err>` stdout
 // lines (side-channel: the OK-path parser ignores them). Counting them tells
 // "slow but recovered" apart from "slow" in latency triage.
@@ -279,13 +305,14 @@ export function countWorkerRetries(stdout) {
   const lines = String(stdout || '').match(/^RETRY (.*)$/gm) || [];
   return {
     count: lines.length,
-    last: lines.length ? lines[lines.length - 1].replace(/^RETRY /, '').slice(0, 200) : ''
+    last: lines.length
+      ? lines[lines.length - 1].replace(/^RETRY /, '').slice(0, 200)
+      : '',
   };
 }
 
 registerProvider('edge-tts', {
   synthesizeShort(text, voice, prosody, custom) {
     return synthesize(text, voice, prosody || undefined);
-  }
+  },
 });
-

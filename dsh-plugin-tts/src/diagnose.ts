@@ -2,9 +2,13 @@
 // Forked from @memef1f1y/dsh-plugin-tts 0.7.2
 // https://github.com/1624318455/dsh-plugin-tts
 import path from 'node:path';
-import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  readFileSync,
+} from 'node:fs';
 import { CAL_DIR } from './paths.js';
-
 
 // ---------------------------------------------------------------------------
 // Recent-error ring buffer for the one-click diagnostic log.
@@ -18,7 +22,7 @@ export const recentErrors = [];
 // runs share this file), so chunk-triage entries went missing from exports.
 export const RECENT_CAP = 30;
 
-// Persisted alongside calibration.json/settings.json so the failure history
+// Persisted alongside settings.json so the failure history
 // survives dsh restarts (a fresh update erases in-memory history otherwise).
 // Same schema as the in-memory entries; no message text, no keys.
 export const RECENT_FILE = path.join(CAL_DIR, 'diag-recent.json');
@@ -29,10 +33,21 @@ export function classifyHostError(msg) {
   const s = String(msg || '');
   if (/1007|unsupported voice/i.test(s)) return 'voice';
   if (/403|401|Sec-MS-GEC/i.test(s)) return 'auth';
-  if (/未配置|not configured|unconfigured|NoKey|NoModel|no key|no model|缺少/i.test(s)) return 'config';
-  if (/无法连接|unreachable|ECONNREFUSED|fetch failed/i.test(s)) return 'service';
+  if (
+    /未配置|not configured|unconfigured|NoKey|NoModel|no key|no model|缺少/i.test(
+      s,
+    )
+  )
+    return 'config';
+  if (/无法连接|unreachable|ECONNREFUSED|fetch failed/i.test(s))
+    return 'service';
   if (/timeout|超时/i.test(s)) return 'timeout';
-  if (/1006|websocket|closed early|closed code|reset|ENOTFOUND|ETIMEDOUT|EAI_AGAIN/i.test(s)) return 'network';
+  if (
+    /1006|websocket|closed early|closed code|reset|ENOTFOUND|ETIMEDOUT|EAI_AGAIN/i.test(
+      s,
+    )
+  )
+    return 'network';
   if (/首段合成|chunk/i.test(s)) return 'chunk';
   if (/spawn|worker/i.test(s)) return 'spawn';
   return 'unknown';
@@ -45,14 +60,21 @@ export function recordHostError(entry) {
     recentErrors.push(e);
     while (recentErrors.length > RECENT_CAP) recentErrors.shift();
     saveRecentErrors();
-  } catch (err) { /* logging must never break synthesis */ }
+  } catch (err) {
+    /* logging must never break synthesis */
+  }
 }
 
 export function saveRecentErrors() {
   try {
     mkdirSync(CAL_DIR, { recursive: true });
-    writeFileSync(RECENT_FILE, JSON.stringify(recentErrors.slice(-RECENT_CAP)));
-  } catch (e) { /* best-effort */ }
+    writeFileSync(
+      RECENT_FILE,
+      JSON.stringify(recentErrors.slice(-RECENT_CAP)),
+    );
+  } catch (e) {
+    /* best-effort */
+  }
 }
 
 export function loadRecentErrors() {
@@ -64,11 +86,16 @@ export function loadRecentErrors() {
         if (e && typeof e === 'object') recentErrors.push(e);
       }
     }
-  } catch (e) { /* start empty */ }
+  } catch (e) {
+    /* start empty */
+  }
 }
 
 // Plugin build identity for the exported log (best-effort; never throws).
-export let PLUGIN_META = { name: '@plutocrown/dsh-plugin-tts', version: 'unknown' };
+export let PLUGIN_META = {
+  name: '@plutocrown/dsh-plugin-tts',
+  version: 'unknown',
+};
 
 // Edge worker build meta surfaced in /diagnose so a pasted log identifies the
 // retry/timeout behaviour the user ran with. KEEP IN SYNC with WORKER_SRC
@@ -77,7 +104,7 @@ export const WORKER_META = {
   chromium: '143.0.3650.75',
   singleTimeoutMs: 20000,
   spawnTimeoutMs: 45000,
-  retry: 'transient-once-800ms-backoff'
+  retry: 'transient-once-800ms-backoff',
 };
 
 // Host chunk-pipeline build tag, surfaced in /diagnose next to worker meta.
@@ -89,7 +116,14 @@ export const HOST_BUILD = '2026-10-11.01-remove-dead-runtime-inject';
 loadRecentErrors();
 
 try {
-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  if (pkg && pkg.version) PLUGIN_META = { name: pkg.name || PLUGIN_META.name, version: String(pkg.version) };
-} catch (e) { /* keep fallback */ }
-
+  const pkg = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+  if (pkg && pkg.version)
+    PLUGIN_META = {
+      name: pkg.name || PLUGIN_META.name,
+      version: String(pkg.version),
+    };
+} catch (e) {
+  /* keep fallback */
+}

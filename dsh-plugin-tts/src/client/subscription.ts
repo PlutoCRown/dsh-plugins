@@ -6,18 +6,18 @@ import * as React from 'react';
 export const listeners = new Set();
 
 export function notify() {
-        for (const fn of listeners) {
-          try {
-            fn();
-          } catch (e) {}
-        }
-      }
+  for (const fn of listeners) {
+    try {
+      fn();
+    } catch (e) {}
+  }
+}
 
 export function useSharedForce() {
-        const [, setN] = React.useState(0);
-        React.useEffect(() => {
-          const fn = () => setN(n => n + 1);
-          listeners.add(fn);
-          return () => listeners.delete(fn);
-        }, []);
-      }
+  const [, setN] = React.useState(0);
+  React.useEffect(() => {
+    const fn = () => setN((n) => n + 1);
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }, []);
+}

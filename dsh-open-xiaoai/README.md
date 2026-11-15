@@ -6,7 +6,7 @@
 音箱原生唤醒 / ASR → Open-XiaoAI 客户端 → 本插件 WebSocket → DSH 原生会话
 ```
 
-运行时只需要 Node、DSH 和已部署 Open-XiaoAI 客户端的音箱。不依赖 Assistant 项目、Python、旧管理页、Home Agent、8767 或 3082，不创建专用 preset。当前版本只迁移输入，回答在 DSH 中查看，不自动合成或播放语音。
+运行时只需要 Node、DSH 和已部署 Open-XiaoAI 客户端的音箱。不依赖 Assistant 项目、Python、旧管理页、Home Agent、8767 或 3082，不创建专用 preset。当前版本只接入输入，回答在 DSH 中查看，不自动合成或播放语音。
 
 ## 安装和设置
 
@@ -31,7 +31,7 @@ dsh plugin --profile web add /absolute/path/plutocrown-dsh-open-xiaoai-0.1.2.tgz
 
 页面同时提供连接、型号、固件、客户端版本、麦克风和播放状态，以及刷新、重连、麦克风开关和暂停播放。最近识别与交接结果仅在内存中展示；消息正文由 DSH 会话正常持久化。
 
-主会话按钮使用官方 `conversation.session.header.utilities` slot；设置页使用 `settings.section`。不读取 DOM、页面焦点或最近打开的 Tab。设置 UI 用 TSX 和 DSH 共享 React、locale 及主题变量构建。
+主会话按钮使用官方 `conversation.session.header.utilities` slot；设置页使用 `settings.section`。不读取 DOM、页面焦点或最近打开的 Tab。设置 UI 用 TSX 和 DSH 共享 React、locale，以及原生 `Input`、`Switch`、`Button` 构建；按原生设置页的行式布局展示音箱连接、输入接管和设备状态，统一使用 DSH 主题变量、间距与分隔线。
 
 ## 投递与会话隔离
 
@@ -45,18 +45,6 @@ dsh plugin --profile web add /absolute/path/plutocrown-dsh-open-xiaoai-0.1.2.tgz
 - 断线会取消旧连接的 RPC，重连不会继承旧请求；插件卸载会关闭连接、计时器和监听端口。
 
 文件位于当前 DSH profile 的 `data/plutocrown-open-xiaoai/`，私有 JSON 文件权限 `0600`。不提交连接令牌、设备配置或历史消息。
-
-## 从旧管理项目迁移
-
-迁移工具只在显式运行时读取旧目录，插件运行时不探测或访问旧项目。先停止旧接入，且在首次启用新插件前运行：
-
-```sh
-node /path/to/plugin/dist/migrate.js /path/to/old-project/.data/xiaoai /path/to/dsh/profiles/web
-```
-
-它导入原音箱地址、端口、令牌及去重摘要，保持原音箱 `server.txt` 可以继续使用；不改写旧文件。目标配置已存在时不覆盖用户设置。迁移会开启监听，但保持 **接管关闭、主会话未选择**，随后由用户在 DSH 选择目标并启用。
-
-音箱端继续使用原有 Open-XiaoAI 客户端，不需要再次刷机。主机地址、端口或令牌改变时，需要相应更新音箱连接文件。本包不包含刷机、SSH 部署或固件下载工具。
 
 ## 验证
 

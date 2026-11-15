@@ -1,5 +1,0 @@
-- id: ui-settings-plugins
-  disabled: true
-- insert:
-    - id: plutocrown-plugin-audit
-      name: "@plutocrown/dsh-plugin-audit"

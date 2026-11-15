@@ -19,18 +19,43 @@ export interface Manifest {
     packageChecks?: string;
   };
 }
-export interface Project { root: string; directory: string; manifest: Manifest }
+export interface Project {
+  root: string;
+  directory: string;
+  manifest: Manifest;
+}
 export async function projects(): Promise<Project[]> {
-  const { workspaces } = JSON.parse(await readFile(resolve(workspace, 'package.json'), 'utf8')) as { workspaces: string[] };
-  return Promise.all(workspaces.map(async directory => {
-    const root = resolve(workspace, directory);
-    const manifest = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8')) as Manifest;
-    if (!manifest.name || !manifest.version || !manifest.dshBuild?.nodeEntries?.length) throw new Error(`Missing build configuration: ${directory}`);
-    return { root, directory: basename(root), manifest };
-  }));
+  const { workspaces } = JSON.parse(
+    await readFile(resolve(workspace, 'package.json'), 'utf8'),
+  ) as {
+    workspaces: string[];
+  };
+  return Promise.all(
+    workspaces.map(async (directory) => {
+      const root = resolve(workspace, directory);
+      const manifest = JSON.parse(
+        await readFile(resolve(root, 'package.json'), 'utf8'),
+      ) as Manifest;
+      if (
+        !manifest.name ||
+        !manifest.version ||
+        !manifest.dshBuild?.nodeEntries?.length
+      )
+        throw new Error(`Missing build configuration: ${directory}`);
+      return { root, directory: basename(root), manifest };
+    }),
+  );
 }
 export async function run(command: string[], cwd: string): Promise<void> {
-  const child = Bun.spawn(command, { cwd, stdout: 'inherit', stderr: 'inherit' });
-  if (await child.exited !== 0) throw new Error(`Command failed in ${basename(cwd)}: ${command.join(' ')}`);
+  const child = Bun.spawn(command, {
+    cwd,
+    stdout: 'inherit',
+    stderr: 'inherit',
+  });
+  if ((await child.exited) !== 0)
+    throw new Error(`Command failed in ${basename(cwd)}: ${command.join(' ')}`);
 }
-export const archiveName = (manifest: Pick<Manifest, 'name' | 'version'>): string => `${manifest.name.replace(/^@/, '').replaceAll('/', '-')}-${manifest.version}.tgz`;
+export const archiveName = (
+  manifest: Pick<Manifest, 'name' | 'version'>,
+): string =>
+  `${manifest.name.replace(/^@/, '').replaceAll('/', '-')}-${manifest.version}.tgz`;

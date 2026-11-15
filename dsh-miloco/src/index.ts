@@ -1,8 +1,14 @@
+import { z } from 'zod';
 import { timingSafeEqual } from 'node:crypto';
 import { Store, stateDirectory } from './store.js';
 import { createService, loadCreateUserMessage } from './runtime.js';
 import { PushService } from './push.js';
-import { WEBHOOK, configureWebhook, parseWebhook, nativeResult } from './webhook.js';
+import {
+  WEBHOOK,
+  configureWebhook,
+  parseWebhook,
+  nativeResult,
+} from './webhook.js';
 import { Authorization } from './auth.js';
 import { selectTarget } from './session-target.js';
 import { OfficialServer } from './server.js';
@@ -14,103 +20,236 @@ export const name = 'plutocrown-miloco';
 export const inject = ['connection', 'webServer', 'sessionController'];
 export const API = '/api/plutocrown-miloco/';
 export { WEBHOOK };
-function publicSettings(settings: Settings) { const { pushToken, ...publicValue } = settings; return { ...publicValue, pushTokenSet: Boolean(pushToken) }; }
-export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
+function publicSettings(settings: Settings) {
+  const { pushToken, ...publicValue } = settings;
+  return { ...publicValue, pushTokenSet: Boolean(pushToken) };
+}
+export function apply(
+  ctx: HostContext,
+  initial: Partial<Settings> = {},
+): void {
   const profile = ctx.get('profileContext');
   const directory = stateDirectory(profile);
-  const store = new Store(directory, { home: process.env.MILOCO_HOME ?? join(directory, 'server-data'), ...initial });
+  const store = new Store(directory, {
+    home: process.env.MILOCO_HOME ?? join(directory, 'server-data'),
+    ...initial,
+  });
   const server = new OfficialServer(store);
   const lifetime = new AbortController();
   const authorization = new Authorization(() => store.settings());
   let push: PushService | undefined;
   let loading: Promise<PushService> | undefined;
   ctx.provide('plutocrownMiloco', createService(store));
-  ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => push?.claimed(agent, message.source?.rpcId, turn));
-  ctx.on('session/event', (session, event) => push?.event(String(session.id), event));
-  const pushService = () => loading ??= loadCreateUserMessage(profile?.dir, profile?.installAnchor).then(createMessage => {
-    if (lifetime.signal.aborted) throw new Error('Miloco 插件已卸载。');
-    return push = new PushService(ctx, store, createMessage);
-  }).catch(error => { loading = undefined; throw error; });
-  const route = (suffix: string, methods: readonly ('GET' | 'POST')[], handler: (request: Request) => Promise<unknown>) => ctx.effect(() => ctx.connection.fetch.register({
-    path: API + suffix, methods, requestBody: 'buffered', async fetch(request) {
-      try { lifetime.signal.throwIfAborted(); const value = await handler(request); return Response.json(value, { headers: { 'Cache-Control': 'no-store' } }); }
-      catch (error) { return Response.json({ error: errorMessage(error) }, { status: 400, headers: { 'Cache-Control': 'no-store' } }); }
-    },
-  }));
-  route('settings', ['GET', 'POST'], async request => {
+  ctx.on('agent/inbox/claimed', ({ agent, message, turn }) =>
+    push?.claimed(agent, message.source?.rpcId, turn),
+  );
+  ctx.on('session/event', (session, event) =>
+    push?.event(String(session.id), event),
+  );
+  const pushService = () =>
+    (loading ??= loadCreateUserMessage(
+      profile?.dir,
+      profile?.installAnchor,
+    )
+      .then((createMessage) => {
+        if (lifetime.signal.aborted)
+          throw new Error('Miloco 插件已卸载。');
+        return (push = new PushService(ctx, store, createMessage));
+      })
+      .catch((error) => {
+        loading = undefined;
+        throw error;
+      }));
+  const route = (
+    suffix: string,
+    methods: readonly ('GET' | 'POST')[],
+    handler: (request: Request) => Promise<unknown>,
+  ) =>
+    ctx.effect(() =>
+      ctx.connection.fetch.register({
+        path: API + suffix,
+        methods,
+        requestBody: 'buffered',
+        async fetch(request) {
+          try {
+            lifetime.signal.throwIfAborted();
+            const value = await handler(request);
+            return Response.json(value, {
+              headers: { 'Cache-Control': 'no-store' },
+            });
+          } catch (error) {
+            return Response.json(
+              { error: errorMessage(error) },
+              { status: 400, headers: { 'Cache-Control': 'no-store' } },
+            );
+          }
+        },
+      }),
+    );
+  route('settings', ['GET', 'POST'], async (request) => {
     if (request.method === 'POST') {
       const text = await request.text();
       if (text.length > 16_384) throw new Error('设置内容过大。');
-      const value: unknown = JSON.parse(text);
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效的设置。');
-      if (Object.hasOwn(value, 'targetSession')) throw new Error('请使用对话右上角的米家按钮设置主会话。');
+      const value = z
+        .record(z.string(), z.unknown())
+        .parse(JSON.parse(text));
+      if (Object.hasOwn(value, 'targetSession'))
+        throw new Error('请使用对话右上角的米家按钮设置主会话。');
       return publicSettings(await server.updateSettings(value));
     }
     return publicSettings(await store.settings());
   });
-  route('target', ['GET', 'POST'], async request => {
+  route('target', ['GET', 'POST'], async (request) => {
     if (request.method === 'POST') {
       const text = await request.text();
       if (text.length > 1024) throw new Error('目标会话请求过大。');
       let value;
-      try { value = JSON.parse(text); } catch { throw new Error('无效的目标会话请求。'); }
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('无效的目标会话请求。');
-      return selectTarget(ctx, store, value.sessionId, AbortSignal.any([request.signal, lifetime.signal]));
+      try {
+        value = JSON.parse(text);
+      } catch {
+        throw new Error('无效的目标会话请求。');
+      }
+      value = z.object({ sessionId: z.unknown() }).parse(value);
+      return selectTarget(
+        ctx,
+        store,
+        value.sessionId,
+        AbortSignal.any([request.signal, lifetime.signal]),
+      );
     }
     const settings = await store.settings();
-    return { targetSession: settings.targetSession, pushEnabled: settings.pushEnabled };
+    return {
+      targetSession: settings.targetSession,
+      pushEnabled: settings.pushEnabled,
+    };
   });
-  const accountSignal = (request: Request) => AbortSignal.any([request.signal, lifetime.signal]);
-  route('status', ['GET'], request => authorization.status(accountSignal(request)));
-  route('server', ['GET', 'POST'], async request => {
+  const accountSignal = (request: Request) =>
+    AbortSignal.any([request.signal, lifetime.signal]);
+  route('status', ['GET'], (request) =>
+    authorization.status(accountSignal(request)),
+  );
+  route('server', ['GET', 'POST'], async (request) => {
     if (request.method === 'POST') {
-      const text = await request.text(); if (text.length > 4096) throw new Error('服务端设置过大。');
+      const text = await request.text();
+      if (text.length > 4096) throw new Error('服务端设置过大。');
       return server.configure(JSON.parse(text));
     }
     return server.status();
   });
-  route('server/action', ['POST'], async request => {
-    const text = await request.text(); if (text.length > 1024) throw new Error('服务端请求过大。');
-    const value = JSON.parse(text);
-    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'action')) throw new Error('无效的服务端操作。');
+  route('server/action', ['POST'], async (request) => {
+    const text = await request.text();
+    if (text.length > 1024) throw new Error('服务端请求过大。');
+    const value = z
+      .strictObject({ action: z.unknown() })
+      .parse(JSON.parse(text));
     return server.action(value.action);
   });
-  route('auth/start', ['POST'], request => authorization.start(accountSignal(request)));
-  route('auth/finish', ['POST'], async request => {
+  route('auth/start', ['POST'], (request) =>
+    authorization.start(accountSignal(request)),
+  );
+  route('auth/finish', ['POST'], async (request) => {
     const text = await request.text();
     if (text.length > 20_000) throw new Error('授权内容过大。');
     let input;
-    try { input = JSON.parse(text); } catch { throw new Error('无效的授权请求。'); }
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的授权请求。');
+    try {
+      input = JSON.parse(text);
+    } catch {
+      throw new Error('无效的授权请求。');
+    }
+    input = z
+      .object({
+        flowId: z.unknown().optional(),
+        payload: z.unknown().optional(),
+      })
+      .parse(input);
     return authorization.finish(input, accountSignal(request));
   });
   const configure = async (request: Request) => {
     const text = await request.text();
     if (text.length > 16_384) throw new Error('配置内容过大。');
-    const input = JSON.parse(text) as { webhookUrl?: unknown } | null;
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的推送配置。');
+    const input = z
+      .object({ webhookUrl: z.unknown() })
+      .parse(JSON.parse(text));
     return configureWebhook(store, input.webhookUrl);
   };
   route('webhook', ['POST'], configure);
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: WEBHOOK, async handler(req, res) {
-    const reply = (status: number, value: unknown) => { if (res.destroyed) return; res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
-    const reject = (status: number, message: string) => reply(status, { code: status, message });
-    if (req.method !== 'POST') { reject(405, '只支持 POST。'); return; }
-    try {
-      const settings = await store.settings();
-      const presented = Buffer.from(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
-      const expected = Buffer.from(settings.pushToken);
-      if (!settings.pushEnabled) { reject(503, '推送已关闭。'); return; }
-      if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) { reject(401, '推送令牌错误。'); return; }
-      let size = 0; const chunks: Buffer[] = [];
-      for await (const chunk of req) { size += chunk.length; if (size > 65_536) { reject(413, '事件内容过大。'); return; } chunks.push(Buffer.from(chunk)); }
-      const input = parseWebhook(JSON.parse(Buffer.concat(chunks).toString()));
-      if (input.kind === 'trace') { reply(200, { code: 0, message: '', data: { status: 'unavailable' } }); return; }
-      const result = await (await pushService()).deliver(input.event);
-      reply(200, nativeResult(result));
-    } catch { reject(400, '事件接收失败，请检查请求、目标会话和 Miloco 设置。'); }
-  } }));
-  ctx.on('dispose', async () => { lifetime.abort(); authorization.dispose(); push?.dispose(); await server.dispose(); });
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: WEBHOOK,
+      async handler(req, res) {
+        const reply = (status: number, value: unknown) => {
+          if (res.destroyed) return;
+          res.writeHead(status, {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          });
+          res.end(JSON.stringify(value));
+        };
+        const reject = (status: number, message: string) =>
+          reply(status, { code: status, message });
+        if (req.method !== 'POST') {
+          reject(405, '只支持 POST。');
+          return;
+        }
+        try {
+          const settings = await store.settings();
+          const presented = Buffer.from(
+            String(req.headers.authorization ?? '').replace(
+              /^Bearer /,
+              '',
+            ),
+          );
+          const expected = Buffer.from(settings.pushToken);
+          if (!settings.pushEnabled) {
+            reject(503, '推送已关闭。');
+            return;
+          }
+          if (
+            presented.length !== expected.length ||
+            !timingSafeEqual(presented, expected)
+          ) {
+            reject(401, '推送令牌错误。');
+            return;
+          }
+          let size = 0;
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) {
+            size += chunk.length;
+            if (size > 65_536) {
+              reject(413, '事件内容过大。');
+              return;
+            }
+            chunks.push(Buffer.from(chunk));
+          }
+          const input = parseWebhook(
+            JSON.parse(Buffer.concat(chunks).toString()),
+          );
+          if (input.kind === 'trace') {
+            reply(200, {
+              code: 0,
+              message: '',
+              data: { status: 'unavailable' },
+            });
+            return;
+          }
+          const result = await (await pushService()).deliver(input.event);
+          reply(200, nativeResult(result));
+        } catch {
+          reject(
+            400,
+            '事件接收失败，请检查请求、目标会话和 Miloco 设置。',
+          );
+        }
+      },
+    }),
+  );
+  ctx.on('dispose', async () => {
+    lifetime.abort();
+    authorization.dispose();
+    push?.dispose();
+    await server.dispose();
+  });
   // Installing the plugin never downloads or installs Miloco. Only a previously
   // installed, explicitly managed runtime may auto-start here.
   void server.initialize().catch(() => {});

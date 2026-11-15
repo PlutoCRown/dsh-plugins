@@ -6,7 +6,7 @@
     "dsh-adb-connect",
     "dsh-miloco",
     "dsh-open-xiaoai",
-    "dsh-plugin-audit",
+    "dsh-plugin-classifier",
     "dsh-plugin-tts",
     "dsh-xiaomi-gateway",
     "dsh-xiaomi-wearable-health",
@@ -26,6 +26,8 @@
     "verify": "bun tooling/run.ts verify"
   },
   "devDependencies": {
+    "@svgr/core": "^8.1.0",
+    "@svgr/plugin-jsx": "^8.1.0",
     "@types/bun": "1.4.4",
     "@types/qrcode": "1.5.5",
     "@types/react": "18.3.31",

@@ -46,7 +46,8 @@
     "dsh": ">=0.2.2-rc.1"
   },
   "dependencies": {
-    "qrcode": "1.5.4"
+    "qrcode": "1.5.4",
+    "zod": "^4.6.7"
   },
   "dsh": {
     "bundle": {
@@ -57,6 +58,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-locale"
       ]
     }
@@ -72,7 +74,8 @@
       "cloud",
       "health",
       "service",
-      "regions"
+      "regions",
+      "data"
     ]
   }
 }

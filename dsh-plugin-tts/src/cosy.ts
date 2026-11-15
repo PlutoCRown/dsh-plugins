@@ -7,7 +7,6 @@ import { writeFileSync } from 'node:fs';
 import { hostErr } from './http.js';
 import { registerProvider } from './providers.js';
 
-
 // ---------------------------------------------------------------------------
 // Local CosyVoice2 provider (e.g. an aigcpanel CosyVoice-2.0-0.5B bundle).
 // Talks to cosy-server.py (default http://127.0.0.1:7890):
@@ -22,13 +21,13 @@ export const COSY_DEFAULTS = {
   voice: '',
   promptText: '',
   speed: 1.0,
-  seed: 0
+  seed: 0,
 };
 
 export function cosyStartupHint() {
   return [
     '先双击本地包里的「启动cosy服务.bat」（保持窗口运行，默认端口 7890）；',
-    '然后在本页下方点「刷新音色」确认能连上，再选提示音频试听。'
+    '然后在本页下方点「刷新音色」确认能连上，再选提示音频试听。',
   ].join('\n');
 }
 
@@ -46,7 +45,7 @@ export function cosyConfig(custom, fallbackVoice) {
     // the missing part before the new text.
     promptText: String(c.promptText || '').slice(0, 2000),
     speed: Math.min(2, Math.max(0.5, num(c.speed, 1.0))),
-    seed: Math.max(0, Math.round(num(c.seed, 0)))
+    seed: Math.max(0, Math.round(num(c.seed, 0))),
   };
 }
 
@@ -57,10 +56,14 @@ export async function cosyPost(cfg, route, payload, timeoutMs) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
-    throw hostErr(`无法连接本地 CosyVoice 服务（${cfg.baseUrl}）：${String((e && e.message) || e)}\n${cosyStartupHint()}`, 'host.cosyUnreachable', { baseUrl: cfg.baseUrl });
+    throw hostErr(
+      `无法连接本地 CosyVoice 服务（${cfg.baseUrl}）：${String((e && e.message) || e)}\n${cosyStartupHint()}`,
+      'host.cosyUnreachable',
+      { baseUrl: cfg.baseUrl },
+    );
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -71,28 +74,47 @@ export async function cosyPost(cfg, route, payload, timeoutMs) {
     } catch (e) {
       detail = String(text).slice(0, 300) || res.statusText;
     }
-    throw hostErr(`CosyVoice ${route} 失败（HTTP ${res.status}）：${detail}`, 'host.cosyHttpFail', { route, status: res.status });
+    throw hostErr(
+      `CosyVoice ${route} 失败（HTTP ${res.status}）：${detail}`,
+      'host.cosyHttpFail',
+      {
+        route,
+        status: res.status,
+      },
+    );
   }
   return res;
 }
 
-
 /** CosyVoice chain: text -> local cosy-server.py -> wav file path. */
 export async function synthesizeCosy(text, voice, custom) {
   const cfg = cosyConfig(custom, voice);
-  const res = await cosyPost(cfg, '/tts', {
-    text: String(text || ''),
-    prompt: cfg.voice || undefined,
-    prompt_text: cfg.promptText || undefined,
-    speed: cfg.speed,
-    seed: cfg.seed
-  }, 300000);
+  const res = await cosyPost(
+    cfg,
+    '/tts',
+    {
+      text: String(text || ''),
+      prompt: cfg.voice || undefined,
+      prompt_text: cfg.promptText || undefined,
+      speed: cfg.speed,
+      seed: cfg.seed,
+    },
+    300000,
+  );
   const data = await res.json().catch(() => null);
   const b64 = data && data.audio_base64;
-  if (!b64) throw hostErr('CosyVoice 返回异常（无音频内容）', 'host.cosyNoAudio');
+  if (!b64)
+    throw hostErr('CosyVoice 返回异常（无音频内容）', 'host.cosyNoAudio');
   const buf = Buffer.from(String(b64), 'base64');
-  if (buf.length < 1000) throw hostErr('CosyVoice 返回的音频过小（可能合成失败）', 'host.cosyNoAudio');
-  const wavPath = path.join(os.tmpdir(), `dsh-tts-cosy-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`);
+  if (buf.length < 1000)
+    throw hostErr(
+      'CosyVoice 返回的音频过小（可能合成失败）',
+      'host.cosyNoAudio',
+    );
+  const wavPath = path.join(
+    os.tmpdir(),
+    `dsh-tts-cosy-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`,
+  );
   writeFileSync(wavPath, buf);
   return wavPath;
 }
@@ -100,6 +122,5 @@ export async function synthesizeCosy(text, voice, custom) {
 registerProvider('cosyvoice', {
   synthesizeShort(text, voice, prosody, custom) {
     return synthesizeCosy(text, voice, custom);
-  }
+  },
 });
-

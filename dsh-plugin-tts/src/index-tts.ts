@@ -7,7 +7,6 @@ import { writeFileSync } from 'node:fs';
 import { hostErr } from './http.js';
 import { registerProvider } from './providers.js';
 
-
 // ---------------------------------------------------------------------------
 // Local Index-TTS2 provider (e.g. a local `index-tts2-nvidia` bundle).
 // Talks to the bundle's FastAPI service (default http://127.0.0.1:7880):
@@ -33,13 +32,13 @@ export const INDEX_TTS2_DEFAULTS = {
   lengthPenalty: 0.0,
   numBeams: 3,
   repetitionPenalty: 10.0,
-  maxMelTokens: 1500
+  maxMelTokens: 1500,
 };
 
 export function indexStartupHint() {
   return [
     '先双击本地包里的「启动api服务.bat」（保持窗口运行，默认端口 7880）；',
-    '然后在本页下方点「刷新音色」确认能连上，再选参考音色试听。'
+    '然后在本页下方点「刷新音色」确认能连上，再选参考音色试听。',
   ].join('\n');
 }
 
@@ -50,16 +49,23 @@ export function indexTts2Config(custom, fallbackVoice) {
     return Number.isFinite(n) ? n : d;
   };
   return {
-    baseUrl: String(c.baseUrl || INDEX_TTS2_DEFAULTS.baseUrl).replace(/\/+$/, ''),
+    baseUrl: String(c.baseUrl || INDEX_TTS2_DEFAULTS.baseUrl).replace(
+      /\/+$/,
+      '',
+    ),
     voice: String(c.voice || fallbackVoice || '').trim(),
     cleanText: c.cleanText === undefined ? true : !!c.cleanText,
     emoControlMethod: [0, 1, 2, 3].includes(num(c.emoControlMethod, 0))
-      ? num(c.emoControlMethod, 0) : 0,
+      ? num(c.emoControlMethod, 0)
+      : 0,
     emoRefPath: String(c.emoRefPath || ''),
     emoWeight: num(c.emoWeight, INDEX_TTS2_DEFAULTS.emoWeight),
     emoText: String(c.emoText || ''),
     emoRandom: !!c.emoRandom,
-    maxTextTokensPerSegment: Math.max(20, Math.min(500, Math.round(num(c.maxTextTokensPerSegment, 120)))),
+    maxTextTokensPerSegment: Math.max(
+      20,
+      Math.min(500, Math.round(num(c.maxTextTokensPerSegment, 120))),
+    ),
     doSample: c.doSample === undefined ? true : !!c.doSample,
     topP: num(c.topP, 0.8),
     topK: Math.max(0, Math.round(num(c.topK, 30))),
@@ -67,7 +73,7 @@ export function indexTts2Config(custom, fallbackVoice) {
     lengthPenalty: num(c.lengthPenalty, 0.0),
     numBeams: Math.max(1, Math.round(num(c.numBeams, 3))),
     repetitionPenalty: num(c.repetitionPenalty, 10.0),
-    maxMelTokens: Math.max(100, Math.round(num(c.maxMelTokens, 1500)))
+    maxMelTokens: Math.max(100, Math.round(num(c.maxMelTokens, 1500))),
   };
 }
 
@@ -78,10 +84,14 @@ export async function indexTts2Post(cfg, route, payload, timeoutMs) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
-    throw hostErr(`无法连接本地 Index-TTS2 服务（${cfg.baseUrl}）：${String((e && e.message) || e)}\n${indexStartupHint()}`, 'host.indexUnreachable', { baseUrl: cfg.baseUrl });
+    throw hostErr(
+      `无法连接本地 Index-TTS2 服务（${cfg.baseUrl}）：${String((e && e.message) || e)}\n${indexStartupHint()}`,
+      'host.indexUnreachable',
+      { baseUrl: cfg.baseUrl },
+    );
   }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -92,11 +102,14 @@ export async function indexTts2Post(cfg, route, payload, timeoutMs) {
     } catch (e) {
       detail = String(text).slice(0, 300) || res.statusText;
     }
-    throw hostErr(`Index-TTS2 ${route} 失败（HTTP ${res.status}）：${detail}`, 'host.indexHttpFail', { route, status: res.status });
+    throw hostErr(
+      `Index-TTS2 ${route} 失败（HTTP ${res.status}）：${detail}`,
+      'host.indexHttpFail',
+      { route, status: res.status },
+    );
   }
   return res;
 }
-
 
 /** Index-TTS2 chain: text -> local FastAPI service -> wav file path. */
 export async function synthesizeIndexTts2(text, voice, custom) {
@@ -118,12 +131,19 @@ export async function synthesizeIndexTts2(text, voice, custom) {
     length_penalty: cfg.lengthPenalty,
     num_beams: cfg.numBeams,
     repetition_penalty: cfg.repetitionPenalty,
-    max_mel_tokens: cfg.maxMelTokens
+    max_mel_tokens: cfg.maxMelTokens,
   };
   const res = await indexTts2Post(cfg, '/api/v1/tts/tasks', payload, 300000);
   const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length < 1000) throw hostErr('Index-TTS2 返回的音频过小（可能合成失败）', 'host.indexNoAudio');
-  const wavPath = path.join(os.tmpdir(), `dsh-tts-index-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`);
+  if (buf.length < 1000)
+    throw hostErr(
+      'Index-TTS2 返回的音频过小（可能合成失败）',
+      'host.indexNoAudio',
+    );
+  const wavPath = path.join(
+    os.tmpdir(),
+    `dsh-tts-index-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`,
+  );
   writeFileSync(wavPath, buf);
   return wavPath;
 }
@@ -131,6 +151,5 @@ export async function synthesizeIndexTts2(text, voice, custom) {
 registerProvider('index-tts2', {
   synthesizeShort(text, voice, prosody, custom) {
     return synthesizeIndexTts2(text, voice, custom);
-  }
+  },
 });
-

@@ -12,18 +12,17 @@
 // so a request is never announced twice, while its paired decision still is.
 // ---------------------------------------------------------------------------
 export const notifyState = {
-  queue: [],       // [{ seq, kind: 'approval'|'approval-decided', id, toolName, reason, outcome }]
+  queue: [], // [{ seq, kind: 'approval'|'approval-decided', id, toolName, reason, outcome }]
   seen: new Set(), // per-(type,id) keys already ingested (dedup)
   seq: 0,
   cap: 20,
-  seenCap: 200
+  seenCap: 200,
 };
 
 export function truncateForSpeech(s, max) {
   const t = String(s == null ? '' : s).trim();
   return t.length > max ? t.slice(0, max) + '…' : t;
 }
-
 
 /** Ingest one session event into the notification queue (pure, testable). */
 export function ingestSessionEvent(event) {
@@ -46,7 +45,7 @@ export function ingestSessionEvent(event) {
       kind: 'approval',
       id,
       toolName: truncateForSpeech(d.toolName, 40),
-      reason: truncateForSpeech(d.reason, 80)
+      reason: truncateForSpeech(d.reason, 80),
     });
   } else {
     // dsh-user-approval outcome vocabulary: allowed-once | rejected |
@@ -57,11 +56,12 @@ export function ingestSessionEvent(event) {
       seq: ++notifyState.seq,
       kind: 'approval-decided',
       id,
-      outcome: outcome === 'allowed-once' || outcome === 'granted'
-        ? 'granted'
-        : outcome === 'rejected'
-          ? 'rejected'
-          : 'settled'
+      outcome:
+        outcome === 'allowed-once' || outcome === 'granted'
+          ? 'granted'
+          : outcome === 'rejected'
+            ? 'rejected'
+            : 'settled',
     });
   }
   if (notifyState.seen.size > notifyState.seenCap) notifyState.seen.clear(); // coarse reset; client also dedups by seq

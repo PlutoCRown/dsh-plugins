@@ -1,3 +1,7 @@
 - insert:
     - id: plutocrown-xiaomi-gateway
-      name: "@plutocrown/dsh-xiaomi-gateway"
+      name: '@plutocrown/dsh-xiaomi-gateway'
+    - id: plutocrown-xiaomi-gateway-tools
+      name: '@plutocrown/dsh-xiaomi-gateway/tools'
+- id: tool-skill
+  disabled: false

@@ -15,7 +15,9 @@ const registered = readClientRegistration(
     setTimeout,
     clearTimeout,
     fetch() {
-      throw new Error('Client activation must not perform network requests');
+      throw new Error(
+        'Client activation must not perform network requests',
+      );
     },
   },
 );
@@ -28,13 +30,14 @@ const client = registered.factory((specifier) => {
       },
     };
   if (specifier === '@deepseek-ai/dsh-client-ui-primitives')
-    return { IconLinkOutlineRegular: () => null };
+    return { IconLinkOutline16: () => null };
   throw new Error(`Unexpected host dependency: ${specifier}`);
 }) as ReturnType<typeof createAdbConnectClient>;
 client.apply({
   effect(setup) {
     setup();
   },
+  locale: { register: () => () => {}, bind: () => (key: string) => key },
   commandUi: {
     register(value) {
       command = value;

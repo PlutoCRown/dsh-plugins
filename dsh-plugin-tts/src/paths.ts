@@ -6,8 +6,8 @@ import path from 'node:path';
 /** Service files live under the ordinary DSH home so they survive browser clears. */
 export function ttsHomeDir(): string {
   const override = process.env.DSH_TTS_HOME;
-  if (typeof override === 'string' && override.trim() !== '') return override.trim();
-  return path.join(os.homedir(), '.dsh', 'tts-rvc');
+  if (override?.trim()) return override.trim();
+  return path.join(os.homedir(), '.dsh', 'tts');
 }
 
 export const CAL_DIR = ttsHomeDir();

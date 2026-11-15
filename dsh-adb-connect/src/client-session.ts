@@ -1,12 +1,8 @@
 import type { ClientEnvironment } from './client-types.js';
 
-export interface PairingStatus {
-  adb_available: boolean;
-  adb_path: string | null;
-  picker_available: boolean;
-  session: { id: string; state: string; expires_at: number; detail?: string } | null;
-  connection: { notification?: string; device?: { model?: string } } | null;
-}
+import { z } from 'zod';
+import { pairingStatusSchema, type PairingStatus } from './schema.js';
+export type { PairingStatus } from './schema.js';
 export interface PairingSnapshot {
   status?: PairingStatus;
   busy: boolean;
@@ -62,28 +58,38 @@ export class PairingSession {
       })
       .catch(() => {});
   }
-  private async api(action: string, body?: Record<string, unknown>): Promise<PairingStatus> {
-    const query = new this.env.URLSearchParams({ session_id: this.sessionId });
-    const response = await this.env.fetch(`api/adb-connect/${action}${body ? '' : `?${query}`}`, {
-      cache: 'no-store',
-      signal: this.controller.signal,
-      ...(body
-        ? {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...body, session_id: this.sessionId }),
-          }
-        : {}),
+  private async api(
+    action: string,
+    body?: Record<string, unknown>,
+  ): Promise<PairingStatus> {
+    const query = new this.env.URLSearchParams({
+      session_id: this.sessionId,
     });
+    const response = await this.env.fetch(
+      `api/adb-connect/${action}${body ? '' : `?${query}`}`,
+      {
+        cache: 'no-store',
+        signal: this.controller.signal,
+        ...(body
+          ? {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...body,
+                session_id: this.sessionId,
+              }),
+            }
+          : {}),
+      },
+    );
     const value: unknown = await response.json();
     if (!response.ok) {
-      const detail =
-        value && typeof value === 'object' && 'error' in value && typeof value.error === 'string'
-          ? value.error
-          : '';
-      throw new Error(detail || '手机连接服务暂时不可用');
+      const detail = z.object({ error: z.string() }).safeParse(value);
+      throw new Error(
+        detail.success ? detail.data.error : '手机连接服务暂时不可用',
+      );
     }
-    return value as PairingStatus;
+    return pairingStatusSchema.parse(value);
   }
   async refresh(): Promise<void> {
     if (this.closed || this.snapshot.busy) return;
@@ -94,7 +100,12 @@ export class PairingSession {
       if (ticket === this.revision) this.update({ status });
     } catch (error) {
       if (ticket === this.revision)
-        this.update({ error: error instanceof Error ? error.message : '手机连接服务暂时不可用' });
+        this.update({
+          error:
+            error instanceof Error
+              ? error.message
+              : '手机连接服务暂时不可用',
+        });
     }
     if (!this.closed && ticket === this.revision && !this.snapshot.busy)
       this.timer = this.env.setTimeout(() => {
@@ -102,7 +113,7 @@ export class PairingSession {
       }, 1000);
   }
   async action(
-    name: 'start' | 'cancel' | 'path' | 'pick',
+    name: 'start' | 'cancel' | 'path' | 'pick' | 'settings',
     body: Record<string, unknown> = {},
   ): Promise<void> {
     if (this.closed || this.snapshot.busy) return;
@@ -118,7 +129,12 @@ export class PairingSession {
       }
       if (!this.closed) this.update({ status: await this.api('status') });
     } catch (error) {
-      this.update({ error: error instanceof Error ? error.message : '手机连接服务暂时不可用' });
+      this.update({
+        error:
+          error instanceof Error
+            ? error.message
+            : '手机连接服务暂时不可用',
+      });
     } finally {
       if (!this.closed) {
         this.update({ busy: false });

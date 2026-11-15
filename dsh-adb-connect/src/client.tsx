@@ -1,47 +1,64 @@
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import {
+  Button,
+  Input,
+  Modal,
+} from '@deepseek-ai/dsh-client-ui-primitives';
 import { PairingSession } from './client-session.js';
-import { styles } from './client-style.js';
+import styles from './client.css' with { type: 'text' };
+import zh from '../locale/zh.json' with { type: 'json' };
+import en from '../locale/en.json' with { type: 'json' };
 import type {
   AdbClientContext,
   AdbCommandContribution,
   AdbCommandSession,
   ClientEnvironment,
 } from './client-types.js';
-
-export type { AdbClientContext, AdbCommandSession, ClientEnvironment } from './client-types.js';
+export type {
+  AdbClientContext,
+  AdbCommandSession,
+  ClientEnvironment,
+} from './client-types.js';
+const NS = 'plutocrown.adb-connect';
+type Translate = (
+  key: string,
+  values?: Record<string, string | number>,
+) => string;
 
 function browserEnvironment(): ClientEnvironment {
   return {
     document,
     fetch: (input, init) => globalThis.fetch(input, init),
-    setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms) as unknown as number,
+    setTimeout: (callback, ms) =>
+      globalThis.setTimeout(callback, ms) as unknown as number,
     clearTimeout: (handle) => globalThis.clearTimeout(handle),
     now: () => Date.now(),
     AbortController,
     URLSearchParams,
   };
 }
-
 interface DialogProps {
   pairing: PairingSession;
   env: ClientEnvironment;
-  dialogRef: React.RefObject<HTMLDialogElement>;
+  panelRef: React.RefObject<HTMLDivElement>;
   onClose(): void;
+  t: Translate;
 }
-
-function PairingDialog({ pairing, env, dialogRef, onClose }: DialogProps) {
+function PairingDialog({
+  pairing,
+  env,
+  panelRef,
+  onClose,
+  t,
+}: DialogProps) {
   const [snapshot, setSnapshot] = React.useState(pairing.snapshot);
   const [path, setPath] = React.useState('');
   const [settingsOpen, setSettingsOpen] = React.useState(false);
-  const titleId = React.useId();
+  const pathId = React.useId();
   React.useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    return () => {
-      if (dialog?.open) dialog.close();
-    };
-  }, [dialogRef]);
+    panelRef.current?.focus();
+  }, [panelRef]);
   React.useEffect(() => {
     const unsubscribe = pairing.subscribe(setSnapshot);
     void pairing.action('start');
@@ -51,145 +68,191 @@ function PairingDialog({ pairing, env, dialogRef, onClose }: DialogProps) {
     };
   }, [pairing]);
   React.useEffect(() => {
-    if (snapshot.status && !snapshot.status.adb_available) setSettingsOpen(true);
+    if (snapshot.status && !snapshot.status.adb_available)
+      setSettingsOpen(true);
   }, [snapshot.status?.adb_available]);
-
   const { status, busy, error, now } = snapshot;
   const current = status?.session;
-  const active = Boolean(current && ['waiting', 'pairing', 'connecting'].includes(current.state));
-  const notice: Record<string, string> = {
-    accepted: '已将连接信息送入本会话的 AI 队列。',
-    failed: '连接成功，但通知会话失败，请检查服务日志。',
-    interrupted: '通知结果未确认，请检查当前会话。',
-    dispatching: '正在通知当前会话…',
-  };
+  const active = Boolean(
+    current &&
+    ['waiting', 'pairing', 'connecting'].includes(current.state),
+  );
   let message = !status
-    ? '正在检测 ADB…'
-    : current?.detail ||
-      (status.adb_available
-        ? 'ADB 已就绪，点击生成二维码。'
-        : '没有找到 ADB，请先安装或选择文件。');
+    ? t('detecting')
+    : current
+      ? t('state.' + current.state)
+      : t(status.adb_available ? 'ready' : 'missing');
   if (current?.state === 'connected' && status?.connection) {
-    message = `已连接 ${status.connection.device?.model || 'Android 手机'}。${notice[status.connection.notification ?? ''] ?? ''}`;
+    const connection = status.connection;
+    const notice =
+      connection.notification === 'accepted'
+        ? t('notification.accepted.' + connection.message_mode)
+        : t('notification.' + connection.notification);
+    message = t('connected', {
+      device: connection.device.model || t('android'),
+      notice,
+    });
   }
   const qr =
     current?.state === 'waiting'
       ? `api/adb-connect/qr?${new env.URLSearchParams({ session_id: pairing.sessionId, id: current.id })}`
       : undefined;
-
   return (
-    <dialog
-      ref={dialogRef}
-      className="assistant-adb-modal"
-      aria-labelledby={titleId}
+    <Modal
+      open
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target !== event.currentTarget) return;
-        const rect = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < rect.left ||
-          event.clientX > rect.right ||
-          event.clientY < rect.top ||
-          event.clientY > rect.bottom
-        )
-          event.currentTarget.close();
-      }}
+      title={t('title')}
+      closeLabel={t('close')}
+      description={t('description')}
+      className="dsh-adb-modal"
+      footer={
+        <>
+          {active && (
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() =>
+                void pairing.action('cancel', { id: current?.id })
+              }
+            >
+              {t('cancelPairing')}
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            disabled={busy || active || (!status && !error)}
+            onClick={() => void pairing.action('start')}
+          >
+            {t(
+              !status
+                ? 'generate'
+                : status.adb_available
+                  ? 'regenerate'
+                  : 'redetect',
+            )}
+          </Button>
+        </>
+      }
     >
       <style>{styles}</style>
-      <header>
-        <h2 id={titleId}>ADB 二维码</h2>
-        <button
-          type="button"
-          data-close
-          aria-label="关闭"
-          onClick={() => dialogRef.current?.close()}
-        >
-          ✕
-        </button>
-      </header>
-      <p>
-        <small>手机与运行 DSH 的电脑连接同一 Wi-Fi。连接结果会通知打开此弹窗时的会话。</small>
-      </p>
-      <ol>
-        <li>手机开启开发者选项 → 无线调试。</li>
-        <li>选择“使用二维码配对设备”，扫描下方二维码。</li>
-      </ol>
-      {qr && <img key={current!.id} src={qr} alt="Android 无线调试配对二维码" />}
-      <p className="adb-status" role="status" aria-live="polite">
-        {message}
-      </p>
-      <small>
-        {active && current
-          ? `剩余 ${Math.max(0, Math.ceil((current.expires_at - now) / 1000))} 秒`
-          : ''}
-      </small>
-      {error && (
-        <p className="adb-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="adb-actions">
-        <button
-          type="button"
-          className="adb-primary"
-          disabled={busy || active || (!status && !error)}
-          onClick={() => void pairing.action('start')}
-        >
-          {!status ? '生成二维码' : status.adb_available ? '重新生成二维码' : '重新检测'}
-        </button>
-        {active && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void pairing.action('cancel', { id: current?.id })}
-          >
-            取消配对
-          </button>
-        )}
-      </div>
-      <details open={settingsOpen} onToggle={(event) => setSettingsOpen(event.currentTarget.open)}>
-        <summary>ADB 路径与安装</summary>
-        <p className="adb-path">
-          <small>{status?.adb_path || '未找到 ADB：请下载安装，或选择已有 adb 文件。'}</small>
-        </p>
-        <label>
-          ADB 绝对路径
-          <input
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-            placeholder="/opt/homebrew/bin/adb"
-            autoComplete="off"
+      <div className="adb-content" ref={panelRef} tabIndex={-1}>
+        <ol className="adb-steps">
+          <li>{t('stepEnable')}</li>
+          <li>{t('stepScan')}</li>
+        </ol>
+        {qr && (
+          <img
+            className="adb-qr"
+            key={current!.id}
+            src={qr}
+            alt={t('qrAlt')}
           />
-        </label>
-        <div className="adb-actions adb-path-actions">
-          {status?.picker_available && (
-            <button type="button" disabled={busy} onClick={() => void pairing.action('pick')}>
-              选择 ADB 文件…
-            </button>
+        )}
+        <div className="adb-feedback" role="status" aria-live="polite">
+          <p>{message}</p>
+          {active && current && (
+            <p className="adb-hint">
+              {t('remaining', {
+                seconds: Math.max(
+                  0,
+                  Math.ceil((current.expires_at - now) / 1000),
+                ),
+              })}
+            </p>
           )}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void pairing.action('path', { path })}
-          >
-            验证并保存
-          </button>
         </div>
-        <p>
-          <a
-            href="https://developer.android.com/tools/releases/platform-tools"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            下载官方 Android SDK Platform-Tools ↗
-          </a>
-        </p>
-        <small>
-          Mac 已安装 Homebrew 时可运行：<code>brew install --cask android-platform-tools</code>
-          。安装后点击“重新检测”。iPhone 不支持 ADB。
-        </small>
-      </details>
-    </dialog>
+        {error && (
+          <p className="adb-error" role="alert">
+            {error}
+          </p>
+        )}
+        <section className="adb-settings" aria-label={t('messageTitle')}>
+          <div className="adb-setting-row">
+            <span>{t('messageTitle')}</span>
+            <Button
+              variant={
+                status?.message_mode === 'steer' ? 'primary' : 'outline'
+              }
+              size="sm"
+              role="switch"
+              aria-checked={status?.message_mode === 'steer'}
+              aria-label={t('steerLabel')}
+              disabled={busy || !status}
+              onClick={() =>
+                void pairing.action('settings', {
+                  message_mode:
+                    status?.message_mode === 'steer'
+                      ? 'followup'
+                      : 'steer',
+                })
+              }
+            >
+              {t(
+                status?.message_mode === 'steer'
+                  ? 'modeSteer'
+                  : 'modeFollowup',
+              )}
+            </Button>
+          </div>
+          <p className="adb-hint">{t('modeHint')}</p>
+          <p className="adb-hint">{t('modeScope')}</p>
+        </section>
+        <details
+          className="adb-path-settings"
+          open={settingsOpen}
+          onToggle={(event) => setSettingsOpen(event.currentTarget.open)}
+        >
+          <summary>{t('pathTitle')}</summary>
+          <div className="adb-path-content">
+            <p className="adb-hint adb-path">
+              {status?.adb_path || t('pathMissing')}
+            </p>
+            <div className="adb-field">
+              <label htmlFor={pathId}>{t('pathLabel')}</label>
+              <Input
+                id={pathId}
+                value={path}
+                onChange={(event) => setPath(event.target.value)}
+                placeholder="/opt/homebrew/bin/adb"
+                autoComplete="off"
+              />
+            </div>
+            <div className="adb-path-actions">
+              {status?.picker_available && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void pairing.action('pick')}
+                >
+                  {t('pickPath')}
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void pairing.action('path', { path })}
+              >
+                {t('savePath')}
+              </Button>
+            </div>
+            <a
+              href="https://developer.android.com/tools/releases/platform-tools"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t('download')}
+            </a>
+            <p className="adb-hint">
+              {t('brewHint')}{' '}
+              <code>brew install --cask android-platform-tools</code>{' '}
+              {t('installHint')}
+            </p>
+          </div>
+        </details>
+      </div>
+    </Modal>
   );
 }
 
@@ -199,18 +262,33 @@ export function createAdbConnectClient(
   mount: typeof createRoot = createRoot,
 ) {
   return {
-    inject: ['commandUi'],
+    inject: ['commandUi', 'locale'],
     apply(ctx: AdbClientContext) {
-      let modal: { dialog: React.RefObject<HTMLDialogElement>; close(): void } | undefined;
+      ctx.effect(() =>
+        ctx.locale.register(NS, {
+          zh: zh.ui,
+          en: en.ui satisfies Record<keyof typeof zh.ui, string>,
+        }),
+      );
+      const translate = ctx.locale.bind(NS);
+      const t: Translate = (key, values) =>
+        Object.entries(values ?? {}).reduce(
+          (text, [name, value]) =>
+            text.replaceAll(`{${name}}`, String(value)),
+          translate(key),
+        );
+      let modal:
+        | { panel: React.RefObject<HTMLDivElement>; close(): void }
+        | undefined;
       function open(session: AdbCommandSession) {
         if (modal) {
-          modal.dialog.current?.focus();
+          modal.panel.current?.focus();
           return;
         }
         const opener = env.document.activeElement;
         const container = env.document.createElement('div');
         env.document.body.append(container);
-        const dialog = React.createRef<HTMLDialogElement>();
+        const panel = React.createRef<HTMLDivElement>();
         const pairing = new PairingSession(session.sessionId ?? '', env);
         let root: Root | undefined,
           closed = false;
@@ -226,12 +304,18 @@ export function createAdbConnectClient(
             (opener as HTMLElement | null)?.focus?.();
           }
         }
-        const owned = { dialog, close };
+        const owned = { panel, close };
         modal = owned;
         try {
           root = mount(container);
           root.render(
-            <PairingDialog pairing={pairing} env={env} dialogRef={dialog} onClose={close} />,
+            <PairingDialog
+              pairing={pairing}
+              env={env}
+              panelRef={panel}
+              onClose={close}
+              t={t}
+            />,
           );
         } catch (error) {
           close();
@@ -241,8 +325,8 @@ export function createAdbConnectClient(
       ctx.effect(() =>
         ctx.commandUi.register({
           name: 'adb-qr',
-          label: () => 'ADB 二维码',
-          description: () => '扫码连接 Android 手机，并通知此会话',
+          label: () => t('title'),
+          description: () => t('commandDescription'),
           icon,
           available: (session) => !!session.sessionId,
           ui: { kind: 'action', run: open },

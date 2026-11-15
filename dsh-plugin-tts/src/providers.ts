@@ -6,8 +6,7 @@
 // TTS provider abstraction (M1, foundation).
 // Each provider implements synthesizeShort(text, voice, prosody, custom) -> absPath
 // (a single audio file). The /speak handler dispatches the "short, single-URL"
-// path through the registry. Long RVC reads keep their dedicated chunked job path
-// (provider-'rvc'); future providers (e.g. a local Piper backend) just register.
+// path through the registry. Long reads share the indexed chunk queue.
 // ---------------------------------------------------------------------------
 export const providers = Object.create(null);
 
@@ -16,5 +15,5 @@ export function registerProvider(name, impl) {
 }
 
 export function getProvider(name) {
-  return providers[name] || providers['edge-tts'];
+  return providers[name];
 }

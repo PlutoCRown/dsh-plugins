@@ -1,4 +1,4 @@
 import { createAdbConnectClient } from './client.js';
-import { IconLinkOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives';
+import { IconLinkOutline16 } from '@deepseek-ai/dsh-client-ui-primitives';
 
-export const { inject, apply } = createAdbConnectClient(IconLinkOutlineRegular);
+export const { inject, apply } = createAdbConnectClient(IconLinkOutline16);

@@ -11,7 +11,7 @@ import { mount as mountSettingsPanel } from './client/settings-panel.js';
 import { mount as mountStyles } from './client/styles.js';
 import type { ClientContext } from './client/types.js';
 
-export const inject = ['slots'];
+export const inject = ['slots', 'locale'];
 
 export function apply(next: ClientContext): void {
   bind(next);

@@ -1,0 +1,22 @@
+[project]
+name = "dsh-breeze-server"
+version = "0.1.0"
+description = "Standalone Breeze TTS 2 HTTP service for DSH on Apple Silicon"
+requires-python = ">=3.11,<3.13"
+dependencies = ["mlx-audio==0.6.4", "fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+
+[project.scripts]
+dsh-breeze-server = "dsh_breeze_server.app:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv.sources]
+mlx-audio = { git = "https://github.com/Neywa-Labs/mlx-audio.git", rev = "d52b8cde2ee28d583f173e1bc0eb424b425c11c4" }
+
+[dependency-groups]
+dev = ["httpx>=0.27,<1"]

@@ -1,0 +1,9 @@
+This package is distributed under GPL-3.0-or-later.
+
+@eyaeya/xgg-core 3.2.2 is an unmodified runtime dependency.
+Project: https://github.com/eyaeya/xiaomi-central-hub-gateway-cli
+Revision reviewed: 1a16ebca5ecc9edc3b027ba0388f537d8e41ea9c
+License: GPL-3.0-or-later; see LICENSE and the dependency notices.
+Protocol, session, schema and resource operations are provided by this dependency.
+The DSH adapter and bundled xiaomi-gateway Skill are maintained in this package.
+The CLI entrypoint, updater and skill installer are not bundled or executed.

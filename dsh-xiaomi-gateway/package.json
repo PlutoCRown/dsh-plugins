@@ -1,8 +1,8 @@
 {
   "name": "@plutocrown/dsh-xiaomi-gateway",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
-  "description": "在 DSH 侧边栏内使用小米网关自动化极客版，独立管理米家授权与可选自动登录。",
+  "description": "小米网关官方编辑器、独立米家授权与 Agent 只读规则查询。",
   "publishConfig": {
     "access": "public"
   },
@@ -14,14 +14,21 @@
     "./client": "./dist/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "import": "./dist/tools.js"
+    }
   },
   "files": [
     "dist",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "skills",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES"
   ],
   "scripts": {
     "check": "bun ../tooling/run.ts check",
@@ -39,8 +46,10 @@
     "dsh": ">=0.2.2-rc.1"
   },
   "dependencies": {
+    "@eyaeya/xgg-core": "3.2.2",
+    "qrcode": "1.5.4",
     "ws": "8.22.1",
-    "qrcode": "1.5.4"
+    "zod": "^4.6.7"
   },
   "dsh": {
     "bundle": {
@@ -68,7 +77,11 @@
       "proxy",
       "frame",
       "theme",
-      "types"
+      "types",
+      "agent",
+      "agent-session",
+      "tools"
     ]
-  }
+  },
+  "license": "GPL-3.0-or-later"
 }

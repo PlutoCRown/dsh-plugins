@@ -7,9 +7,17 @@ export let ctx: ClientContext;
 export let slots: Slots;
 
 export function bind(next: ClientContext): void {
-  const resolved = next.slots ?? (typeof next.get === 'function' ? next.get('slots') as Slots | undefined : undefined);
+  const resolved =
+    next.slots ??
+    (typeof next.get === 'function'
+      ? (next.get('slots') as Slots | undefined)
+      : undefined);
   if (!resolved) throw new Error('[dsh-plugin-tts] slots service unavailable');
   ctx = next;
   slots = resolved;
-  try { console.info(`[tts] client build ${CLIENT_BUILD} loaded`); } catch { /* console can be unavailable */ }
+  try {
+    console.info(`[tts] client build ${CLIENT_BUILD} loaded`);
+  } catch {
+    /* console can be unavailable */
+  }
 }

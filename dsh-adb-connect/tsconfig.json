@@ -8,8 +8,6 @@
     "dev/**/*.ts"
   ],
   "compilerOptions": {
-    "types": [
-      "bun"
-    ]
+    "types": ["bun"]
   }
 }

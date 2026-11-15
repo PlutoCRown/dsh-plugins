@@ -2,17 +2,31 @@
   "name": "@plutocrown/dsh-skill-manager",
   "version": "0.1.0",
   "type": "module",
-  "description": "在 DSH 设置里按模式管理 Skill。从 dsh-mode-skills fork，界面和实现已重写。",
-  "publishConfig": { "access": "public" },
+  "description": "在 DSH 设置里按模式管理 Skill。",
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
-    "./policy": { "types": "./dist/policy.d.ts", "import": "./dist/policy.js" },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./policy": {
+      "types": "./dist/policy.d.ts",
+      "import": "./dist/policy.js"
+    },
     "./client": "./dist/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["dist", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
   "scripts": {
     "check": "bun ../tooling/run.ts check",
     "test": "bun ../tooling/run.ts test",
@@ -23,17 +37,32 @@
     "verify": "bun ../tooling/run.ts verify",
     "prepack": "bun ../tooling/run.ts validate"
   },
-  "engines": { "node": ">=22.13", "dsh": ">=0.2.2-rc.3" },
+  "engines": {
+    "node": ">=22.13",
+    "dsh": ">=0.2.2-rc.3"
+  },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
-      "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-client-locale"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-locale"
+      ]
     }
   },
   "dshBuild": {
-    "nodeEntries": ["index", "policy"],
+    "nodeEntries": [
+      "index",
+      "policy"
+    ],
     "bundleHost": true,
     "verifyClient": "scripts/verify-client.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

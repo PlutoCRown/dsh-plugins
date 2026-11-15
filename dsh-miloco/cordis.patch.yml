@@ -1,8 +1,8 @@
 - insert:
     - id: plutocrown-miloco
-      name: "@plutocrown/dsh-miloco"
+      name: '@plutocrown/dsh-miloco'
     - id: plutocrown-miloco-tools
-      name: "@plutocrown/dsh-miloco/tools"
+      name: '@plutocrown/dsh-miloco/tools'
 
 # Web mode normally lets each preset opt into the native loader. Shared skills
 # need it at Host scope as well, including presets without their own loader.

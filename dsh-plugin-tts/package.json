@@ -2,14 +2,30 @@
   "name": "@plutocrown/dsh-plugin-tts",
   "version": "0.1.0",
   "type": "module",
-  "description": "Fork of @memef1f1y/dsh-plugin-tts 0.7.2：给 DSH 回复加朗读，并按本仓库的方式拆成 TypeScript 模块和 React 组件。",
-  "publishConfig": { "access": "public" },
-  "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
-    "./client": "./dist/client.js",
-    "./package.json": "./package.json"
+  "description": "Fork of @memef1f1y/dsh-plugin-tts 0.7.2",
+  "publishConfig": {
+    "access": "public"
   },
-  "files": ["dist", "cordis.patch.yml", "rvc-server.py", "README.md", "LICENSE"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md",
+    "LICENSE",
+    "services/breeze/pyproject.toml",
+    "services/breeze/uv.lock",
+    "services/breeze/src",
+    "services/breeze/README.md"
+  ],
   "scripts": {
     "check": "bun ../tooling/run.ts check",
     "test": "bun ../tooling/run.ts test",
@@ -20,18 +36,44 @@
     "verify": "bun ../tooling/run.ts verify",
     "prepack": "bun ../tooling/run.ts validate"
   },
-  "engines": { "node": ">=22", "dsh": ">=0.2.2-rc.1" },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.2-rc.1"
+  },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
-      "inject": ["@deepseek-ai/dsh-client-ui-slots"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-locale"
+      ]
     }
   },
   "dshBuild": {
     "nodeEntries": [
-      "index", "routes", "paths", "edge", "http", "rvc", "providers", "piper",
-      "index-tts", "cosy", "gsv", "cloud", "chunking", "store", "packs", "notify", "diagnose"
+      "index",
+      "routes",
+      "paths",
+      "edge",
+      "http",
+      "providers",
+      "piper",
+      "index-tts",
+      "cosy",
+      "gsv",
+      "cloud",
+      "chunking",
+      "store",
+      "notify",
+      "diagnose",
+      "breeze"
     ]
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

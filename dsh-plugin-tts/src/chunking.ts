@@ -1,20 +1,19 @@
 // @ts-nocheck Upstream JavaScript port. New modules in this package stay strictly checked.
 // Forked from @memef1f1y/dsh-plugin-tts 0.7.2
 // https://github.com/1624318455/dsh-plugin-tts
-
-// ---------------------------------------------------------------------------
-// Adaptive chunked progressive playback.
-// Long RVC reads are split into sentence-sized blocks and converted one by one
-// into a queue. A one-shot probe calibrates chunk size + prewarm count from the
-// local machine's convert/play speed ratio (convert_time / audio_seconds).
-// ---------------------------------------------------------------------------
-
-export const PROBE_TEXT = '你好，这是语音合成性能检测。';
-
+// Sentence-sized chunks are shared by all long-text speech providers.
+export function hashText(text: string): string {
+  let hash = 5381;
+  for (let index = 0; index < text.length; index++)
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0;
+  return String(hash >>> 0).toString(36);
+}
 
 /** Heuristic speech duration in seconds (zh ~3.6 chars/s, latin ~12 chars/s). */
 export function estimateSpeechSeconds(text) {
-  let cjk = 0, latin = 0, other = 0;
+  let cjk = 0,
+    latin = 0,
+    other = 0;
   for (const ch of String(text || '')) {
     const cp = ch.codePointAt(0);
     if (cp >= 0x4e00 && cp <= 0x9fff) cjk++;
@@ -25,7 +24,8 @@ export function estimateSpeechSeconds(text) {
 }
 
 export function isLatinHeavy(text) {
-  let latin = 0, cjk = 0;
+  let latin = 0,
+    cjk = 0;
   for (const ch of String(text || '')) {
     const cp = ch.codePointAt(0);
     if (cp >= 0x4e00 && cp <= 0x9fff) cjk++;
@@ -34,7 +34,6 @@ export function isLatinHeavy(text) {
   return latin > 0 && latin > cjk * 2;
 }
 
-
 /**
  * Atomic tokens that must never be split: URLs, emails and decimals/versions.
  * They contain '.' which the sentence splitter would otherwise treat as a
@@ -42,8 +41,8 @@ export function isLatinHeavy(text) {
  * them mid-token. Each atom is swapped for a placeholder without sentence
  * punctuation before splitting, then restored on the final parts.
  */
-export const ATOM_RE = /https?:\/\/[^\s，。！？；,!?;]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d+(?:\.\d+)+/g;
-
+export const ATOM_RE =
+  /https?:\/\/[^\s，。！？；,!?;]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\d+(?:\.\d+)+/g;
 
 /**
  * Character spans of each part within the source text: [[start,end), …].
@@ -66,7 +65,10 @@ export function spanParts(text, parts) {
       if (/\s/.test(ch)) {
         while (pos < src.length && /\s/.test(src[pos])) pos++;
       } else {
-        if (src[pos] !== ch) { ok = false; break; }
+        if (src[pos] !== ch) {
+          ok = false;
+          break;
+        }
         pos++;
       }
     }
@@ -75,7 +77,6 @@ export function spanParts(text, parts) {
   }
   return spans;
 }
-
 
 /** Split text into chunks of <= maxChars, preferring sentence/segment boundaries. */
 export function splitText(text, maxChars) {
@@ -107,7 +108,12 @@ export function splitText(text, maxChars) {
     const end = Math.min(seg.length, from + maxChars);
     for (let p = end; p > from + CUT_MIN; p--) {
       const ch = seg[p - 1];
-      if (/\s/.test(ch) || '，、。！？；,!?;'.includes(ch) || ch === '\u0002') return p;
+      if (
+        /\s/.test(ch) ||
+        '，、。！？；,!?;'.includes(ch) ||
+        ch === '\u0002'
+      )
+        return p;
     }
     for (let p = end - 1; p > from; p--) {
       if (seg[p] === '\u0002') return p + 1;
@@ -126,7 +132,7 @@ export function splitText(text, maxChars) {
       for (const seg of segs) {
         if (cur && cur.length + seg.length > maxChars) flush();
         if (seg.length > maxChars) {
-          for (let i = 0; i < seg.length; ) {
+          for (let i = 0; i < seg.length;) {
             flush();
             const end = safeEnd(seg, i);
             if (end <= i) break; // defensive: never loop forever on zero progress
@@ -161,25 +167,23 @@ export function splitText(text, maxChars) {
   return restored.filter((p) => p.length > 0);
 }
 
-export function chunkTier(ratio) {
-  if (ratio <= 0.4) return { chunkSec: 20, prewarm: 2 };
-  if (ratio <= 0.6) return { chunkSec: 15, prewarm: 2 };
-  if (ratio <= 0.9) return { chunkSec: 10, prewarm: 3 };
-  return { chunkSec: 6, prewarm: 4 };
-}
-
-
 // Chunk policy per provider (pure, unit-tested):
 // fastFirst (edge/cloud only, ratio ~0.1): TTFB = 1 block — chunk 1 returns
 // immediately, the rest warm in the background at their own indexes (served
-// strictly in order). Local synthesis (rvc/index/cosy, ratio 0.5-1.1) keeps
+// strictly in order). Local synthesis (index/cosy, ratio 0.5-1.1) keeps
 // full prewarm so playback never starves.
 export function chunkCal(provider) {
-  if (provider === 'index-tts2') return { chunkSec: 15, prewarm: 2, ratio: 0 };
-  if (provider === 'cosyvoice') return { chunkSec: 15, prewarm: 2, ratio: 0 };
+  if (provider === 'breeze')
+    return { chunkSec: 12, prewarm: 2, ratio: 0, fastFirst: true };
+  if (provider === 'index-tts2')
+    return { chunkSec: 15, prewarm: 2, ratio: 0 };
+  if (provider === 'cosyvoice')
+    return { chunkSec: 15, prewarm: 2, ratio: 0 };
   // GPT-SoVITS: a cold GPU start can take >10s, so fastFirst keeps TTFB at
   // one request while prewarm 2 covers the next chunk in the background.
-  if (provider === 'gpt-sovits') return { chunkSec: 15, prewarm: 2, ratio: 0, fastFirst: true };
-  if (provider === 'google-cloud-tts') return { chunkSec: 120, prewarm: 2, ratio: 0, fastFirst: true };
+  if (provider === 'gpt-sovits')
+    return { chunkSec: 15, prewarm: 2, ratio: 0, fastFirst: true };
+  if (provider === 'google-cloud-tts')
+    return { chunkSec: 120, prewarm: 2, ratio: 0, fastFirst: true };
   return { chunkSec: 20, prewarm: 2, ratio: 0, fastFirst: true };
 }

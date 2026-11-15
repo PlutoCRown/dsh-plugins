@@ -21,5 +21,14 @@
   "expired": "二维码已过期，请重新连接。",
   "openSettings": "小米网关设置",
   "closeSettings": "关闭设置",
-  "reconnected": "已重新连接网关。"
+  "reconnected": "已重新连接网关。",
+  "agent": "Agent 只读查询",
+  "agentEnabled": "允许 Agent 查询网关",
+  "agentHint": "通过独立加密连接读取设备、规则、变量和日志，可校验及导出已有规则；不修改规则或控制设备。与上方页面自动登录开关独立。",
+  "agentSaveHint": "开关修改后需保存设置。首次查询或点击连接时按需取码；断开后下次查询可重新连接。",
+  "agentConnected": "已连接 · 只读",
+  "agentDisconnected": "未连接",
+  "agentConnecting": "正在连接…",
+  "agentConnect": "连接并检查",
+  "agentDisconnect": "断开连接"
 }

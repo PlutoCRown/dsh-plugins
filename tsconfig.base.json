@@ -4,10 +4,19 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "paths": {
-      "@deepseek-ai/dsh-client-ui-primitives": ["./types/dsh-client-ui-primitives.d.ts"]
+      "@deepseek-ai/dsh-client-ui-primitives": [
+        "./types/dsh-client-ui-primitives.d.ts"
+      ]
     },
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["bun", "react"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "bun",
+      "react"
+    ],
     "strict": true,
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
@@ -18,5 +27,8 @@
     "jsx": "react",
     "jsxFactory": "React.createElement",
     "jsxFragmentFactory": "React.Fragment"
-  }
+  },
+  "files": [
+    "./types/assets.d.ts"
+  ]
 }

@@ -10,11 +10,13 @@
       "import": "./dist/index.js"
     },
     "./client": "./dist/client.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "locale/*.json"
   ],
   "scripts": {
     "check": "bun ../tooling/run.ts check",
@@ -31,14 +33,16 @@
     "dsh": ">=0.2.2-rc.1"
   },
   "dependencies": {
-    "qrcode": "1.5.4"
+    "qrcode": "1.5.4",
+    "zod": "^4.6.7"
   },
   "dsh": {
     "client": {
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-commands",
-        "@deepseek-ai/dsh-client-ui-primitives"
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-locale"
       ]
     }
   },

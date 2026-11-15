@@ -15,7 +15,16 @@ export interface AdbCommandContribution {
 
 export interface AdbClientContext {
   effect(run: () => void | (() => void)): void;
-  commandUi: { register(contribution: AdbCommandContribution): () => void };
+  locale: {
+    register(
+      namespace: string,
+      dictionaries: Record<string, Record<string, string>>,
+    ): () => void;
+    bind(namespace: string): (key: string) => string;
+  };
+  commandUi: {
+    register(contribution: AdbCommandContribution): () => void;
+  };
   on(event: 'dispose', listener: () => void): void;
 }
 

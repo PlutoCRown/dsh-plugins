@@ -21,5 +21,14 @@
   "expired": "The QR code expired. Connect again.",
   "openSettings": "Xiaomi Gateway settings",
   "closeSettings": "Close settings",
-  "reconnected": "Gateway reconnected."
+  "reconnected": "Gateway reconnected.",
+  "agent": "Agent read-only access",
+  "agentEnabled": "Allow Agent gateway queries",
+  "agentHint": "Read devices, rules, variables and logs over an independent encrypted connection; validate or export existing rules. Does not modify rules or control devices. Independent of page auto-login.",
+  "agentSaveHint": "Save settings after changing this switch. A code is requested on first query or connection. A later query can reconnect after disconnection.",
+  "agentConnected": "Connected · read-only",
+  "agentDisconnected": "Disconnected",
+  "agentConnecting": "Connecting…",
+  "agentConnect": "Connect and check",
+  "agentDisconnect": "Disconnect"
 }

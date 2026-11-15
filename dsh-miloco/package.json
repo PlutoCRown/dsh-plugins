@@ -80,9 +80,11 @@
       "auth",
       "cloud",
       "automation",
-      "automation-cli",
       "types"
     ],
     "packageChecks": "scripts/verify-resources.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }
