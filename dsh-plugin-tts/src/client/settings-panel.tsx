@@ -55,7 +55,7 @@ import {
   switchRow,
 } from './widgets.js';
 
-// ---------- 3) settings.plugins.tab: voice settings panel ----------
+// ---------- 3) settings.section: voice settings panel ----------
 function voices() {
   return [
     ['zh-CN-XiaoxuanNeural', t('voice.xiaoxuan')],
@@ -2337,10 +2337,10 @@ export function VoiceSettingsPanel() {
 }
 
 export function mount(): void {
-  slots.inject('settings.plugins.tab', () =>
+  slots.inject('settings.section', () =>
     slots.register(
       {
-        name: 'settings.plugins.tab',
+        name: 'settings.section',
         key: 'tts',
         id: 'tts',
         order: 20,

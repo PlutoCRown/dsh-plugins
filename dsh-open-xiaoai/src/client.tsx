@@ -1,37 +1,45 @@
+import { z } from 'zod';
+import {
+  selectionSchema,
+  publicSettingsSchema,
+  transportSchema,
+  statusSchema,
+} from './public.js';
 import SpeakerSettingsGlyph from './icons/settings.svg?react';
 import SpeakerTargetGlyph from './icons/target.svg?react';
 import css from './client.css' with { type: 'text' };
 import zh from '../locale/zh.json' with { type: 'json' };
 import en from '../locale/en.json' with { type: 'json' };
 import * as React from 'react';
-import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives';
+import {
+  Button,
+  Input,
+  Switch,
+  Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives';
 import type { ClientContext } from './client-types.js';
-import type {
-  PublicSettings,
-  Selection,
-  InputStatus,
-  TransportStatus,
-} from './types.js';
+import type { PublicSettings, Selection } from './types.js';
 
-type Status = TransportStatus & InputStatus & Selection;
+type Status = z.infer<typeof statusSchema>;
 
 const NS = 'plutocrown.open-xiaoai';
 export const inject = ['slots', 'locale'];
 function SettingsIcon({ size }: { size: number }) {
-  return (
-    <SpeakerSettingsGlyph width={size} height={size} />
-  );
+  return <SpeakerSettingsGlyph width={size} height={size} />;
 }
 export function apply(ctx: ClientContext): void {
-  ctx.effect(() => ctx.locale.register(NS, {
-    zh: zh.ui,
-    en: en.ui satisfies Record<keyof typeof zh.ui, string>,
-  }));
+  ctx.effect(() =>
+    ctx.locale.register(NS, {
+      zh: zh.ui,
+      en: en.ui satisfies Record<keyof typeof zh.ui, string>,
+    }),
+  );
   const t = ctx.locale.bind(NS);
   const lifetime = new AbortController();
   ctx.effect(() => () => lifetime.abort());
   async function request<T>(
     path: string,
+    schema: z.ZodType<T>,
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<T> {
@@ -50,9 +58,14 @@ export function apply(ctx: ClientContext): void {
           : lifetime.signal,
       },
     );
-    const value = (await response.json()) as T & { error?: string };
-    if (!response.ok) throw new Error(value.error || `HTTP ${response.status}`);
-    return value;
+    const value: unknown = await response.json();
+    if (!response.ok) {
+      const error = z.object({ error: z.string() }).safeParse(value);
+      throw new Error(
+        error.success ? error.data.error : `HTTP ${response.status}`,
+      );
+    }
+    return schema.parse(value);
   }
   let selected: Selection | null = null,
     revision = 0;
@@ -65,26 +78,108 @@ export function apply(ctx: ClientContext): void {
   };
   const snapshot = () => selected;
   const publish = (value: Selection) => {
-    selected = { targetSession: value.targetSession, takeover: value.takeover };
+    selected = {
+      targetSession: value.targetSession,
+      takeover: value.takeover,
+      breezeAutoStart: value.breezeAutoStart,
+      customWake: value.customWake,
+      continuous: value.continuous,
+      dialogueLights: value.dialogueLights,
+    };
     revision++;
     for (const listener of listeners) listener();
   };
   async function refresh(signal: AbortSignal) {
     const version = revision,
-      value = await request<Selection>('target', undefined, signal);
+      value = await request('target', selectionSchema, undefined, signal);
     if (version === revision && !signal.aborted) publish(value);
   }
   async function choose(sessionId: string, signal: AbortSignal) {
     revision++;
-    const value = await request<Selection>('target', { sessionId }, signal);
+    const value = await request(
+      'target',
+      selectionSchema,
+      { sessionId },
+      signal,
+    );
     if (!signal.aborted) publish(value);
   }
+  function SpeakerView({ sessionId }: { sessionId: string }) {
+    const selection = React.useSyncExternalStore(subscribe, snapshot);
+    if (!sessionId || selection?.targetSession !== sessionId) return null;
+    return (
+      <div className="pox-view" data-conversation-composer-overlay="">
+        <div className="pox-scroll">
+          <Panel key={sessionId} />
+        </div>
+      </div>
+    );
+  }
+
+  // DSH shares the view roster across headers. Register only while a target
+  // header is mounted, including when the same conversation has multiple panes.
+  let panes = 0;
+  let unregister: (() => void) | undefined;
+  function mountView() {
+    if (!panes) {
+      unregister = ctx.slots.inject('conversation.view', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.view',
+            id: 'plutocrown-open-xiaoai',
+            order: 26,
+            label: () => t('title'),
+            locale: NS,
+          },
+          SpeakerView,
+        ),
+      );
+    }
+    panes++;
+    return () => {
+      if (--panes === 0) {
+        unregister?.();
+        unregister = undefined;
+      }
+    };
+  }
+
   function TargetButton({ sessionId }: { sessionId: string }) {
     const selection = React.useSyncExternalStore(subscribe, snapshot);
     const [busy, setBusy] = React.useState(false),
       [error, setError] = React.useState('');
     const controller = React.useRef<AbortController | null>(null);
-    const active = selection?.targetSession === sessionId;
+    const active = Boolean(sessionId) && selection?.targetSession === sessionId;
+    const anchor = React.useRef<HTMLSpanElement>(null);
+    React.useLayoutEffect(() => {
+      if (active) return mountView();
+      // Only split layouts can have a registered speaker view in a non-target pane.
+      const header = anchor.current?.closest('header');
+      if (!header) return;
+      const hide = () => {
+        for (const tab of header.querySelectorAll(
+          '[data-conversation-tabs] [role="tab"]',
+        )) {
+          tab.classList.toggle(
+            'pox-hidden-tab',
+            tab.textContent === t('title'),
+          );
+        }
+      };
+      hide();
+      const observer = new MutationObserver(hide);
+      observer.observe(header, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+      return () => {
+        observer.disconnect();
+        header
+          .querySelectorAll('.pox-hidden-tab')
+          .forEach((tab) => tab.classList.remove('pox-hidden-tab'));
+      };
+    }, [active]);
     React.useEffect(() => {
       const abort = new AbortController();
       controller.current = abort;
@@ -104,7 +199,7 @@ export function apply(ctx: ClientContext): void {
       };
     }, [sessionId]);
     const select = async () => {
-      if (busy || active || !controller.current) return;
+      if (busy || !controller.current || active) return;
       const signal = controller.current.signal;
       setBusy(true);
       setError('');
@@ -113,6 +208,7 @@ export function apply(ctx: ClientContext): void {
       } catch (e) {
         if (!signal.aborted)
           setError(e instanceof Error ? e.message : String(e));
+        if (!signal.aborted) await refresh(signal).catch(() => {});
       } finally {
         if (!signal.aborted) setBusy(false);
       }
@@ -121,7 +217,7 @@ export function apply(ctx: ClientContext): void {
       error ||
       t(active ? (selection?.takeover ? 'chosen' : 'chosenOff') : 'choose');
     return (
-      <span className="pox-target-anchor">
+      <span ref={anchor} className="pox-target-anchor">
         <Tooltip label={label} side="bottom" align="end" portal>
           <span className="pox-target-anchor">
             <Button
@@ -140,7 +236,7 @@ export function apply(ctx: ClientContext): void {
           </span>
         </Tooltip>
         <span className="pox-announcement" role={error ? 'alert' : 'status'}>
-          {error || (active ? t('chosen') : '')}
+          {active ? label : error}
         </span>
       </span>
     );
@@ -173,7 +269,12 @@ export function apply(ctx: ClientContext): void {
     const load = () =>
       run(async (signal) => {
         const version = revision,
-          value = await request<PublicSettings>('settings', undefined, signal);
+          value = await request(
+            'settings',
+            publicSettingsSchema,
+            undefined,
+            signal,
+          );
         if (signal.aborted) return;
         setSettings(value);
         setUrl('');
@@ -186,8 +287,9 @@ export function apply(ctx: ClientContext): void {
       const poll = async () => {
         const version = revision;
         try {
-          const value = await request<Status>(
+          const value = await request(
             'status',
+            statusSchema,
             undefined,
             abort.signal,
           );
@@ -208,6 +310,39 @@ export function apply(ctx: ClientContext): void {
         clearTimeout(timer);
       };
     }, []);
+    const toggle = (
+      key:
+        | 'takeover'
+        | 'breezeAutoStart'
+        | 'customWake'
+        | 'continuous'
+        | 'dialogueLights',
+      checked: boolean,
+    ) =>
+      run(async (signal) => {
+        const sessionId = selection?.targetSession;
+        revision++;
+        try {
+          const value =
+            key === 'takeover'
+              ? await request(
+                  'takeover',
+                  selectionSchema,
+                  { sessionId, takeover: checked },
+                  signal,
+                )
+              : await request(
+                  'settings',
+                  publicSettingsSchema,
+                  { [key]: checked },
+                  signal,
+                );
+          if (!signal.aborted) publish(value);
+        } catch (error) {
+          if (!signal.aborted) await refresh(signal).catch(() => {});
+          throw error;
+        }
+      });
     const fieldPrefix = React.useId();
     const field = (
       key: 'peerAddress' | 'advertiseHost' | 'bindHost' | 'port',
@@ -226,13 +361,16 @@ export function apply(ctx: ClientContext): void {
             disabled={busy}
             spellCheck={false}
             autoComplete="off"
-            onChange={event => {
+            onChange={(event) => {
               const value = event.target.value;
               setUrl('');
-              setSettings(current => current && {
-                ...current,
-                [key]: key === 'port' ? Number(value) : value,
-              });
+              setSettings(
+                (current) =>
+                  current && {
+                    ...current,
+                    [key]: key === 'port' ? Number(value) : value,
+                  },
+              );
             }}
           />
         </div>
@@ -240,7 +378,7 @@ export function apply(ctx: ClientContext): void {
     );
     const act = (action: string) =>
       run(async (signal) => {
-        await request('action', { action }, signal);
+        await request('action', transportSchema, { action }, signal);
       });
     return (
       <div className="pox">
@@ -250,15 +388,161 @@ export function apply(ctx: ClientContext): void {
             {busy ? (
               t('loading')
             ) : (
-              <Button variant="outline" size="sm" onClick={() => void load()}>{t('reload')}</Button>
+              <Button variant="outline" size="sm" onClick={() => void load()}>
+                {t('reload')}
+              </Button>
             )}
           </p>
         )}
         {settings && (
-          <fieldset
-            disabled={busy}
-            className="pox-fieldset"
-          >
+          <fieldset disabled={busy} className="pox-fieldset">
+            <section className="pox-group">
+              <h3>{t('voice')}</h3>
+              <div className="pox-row">
+                <div className="pox-row-text">
+                  <span>{t('takeover')}</span>
+                  <p className="pox-hint">{t('takeoverHint')}</p>
+                </div>
+                <Switch
+                  checked={selection?.takeover ?? settings.takeover}
+                  label={t('takeover')}
+                  disabled={
+                    busy ||
+                    !selection?.targetSession ||
+                    (!settings.enabled && !selection.takeover)
+                  }
+                  onChange={(checked) => void toggle('takeover', checked)}
+                />
+              </div>
+              <div className="pox-row">
+                <div className="pox-row-text">
+                  <span>{t('continuous')}</span>
+                  <p className="pox-hint">{t('continuousHint')}</p>
+                  {status && status.followupState !== 'off' && (
+                    <p
+                      className={
+                        status.followupState === 'error'
+                          ? 'pox-hint pox-error'
+                          : 'pox-hint'
+                      }
+                      role="status"
+                    >
+                      {t('followup_' + status.followupState)}
+                    </p>
+                  )}
+                </div>
+                <Switch
+                  checked={selection?.continuous ?? settings.continuous}
+                  label={t('continuous')}
+                  disabled={busy}
+                  onChange={(checked) => void toggle('continuous', checked)}
+                />
+              </div>
+              <div className="pox-row">
+                <div className="pox-row-text">
+                  <span>{t('dialogueLights')}</span>
+                  <p className="pox-hint">{t('dialogueLightsHint')}</p>
+                  {status?.lightsError && (
+                    <p className="pox-hint pox-error" role="status">
+                      {t('lightsError')}
+                    </p>
+                  )}
+                </div>
+                <Switch
+                  checked={selection?.dialogueLights ?? settings.dialogueLights}
+                  label={t('dialogueLights')}
+                  disabled={busy}
+                  onChange={(checked) => void toggle('dialogueLights', checked)}
+                />
+              </div>
+              <div className="pox-row">
+                <div className="pox-row-text">
+                  <span>{t('breeze')}</span>
+                  <p className="pox-hint">{t('breezeHint')}</p>
+                  {status && (
+                    <p className="pox-hint" role="status">
+                      {t(
+                        status.breezeState === 'starting'
+                          ? 'breezeStarting'
+                          : status.breezeState === 'running'
+                            ? 'breezeRunning'
+                            : 'breezeIdle',
+                      )}
+                    </p>
+                  )}
+                </div>
+                <Switch
+                  checked={
+                    selection?.breezeAutoStart ?? settings.breezeAutoStart
+                  }
+                  label={t('breeze')}
+                  disabled={busy}
+                  onChange={(checked) =>
+                    void toggle('breezeAutoStart', checked)
+                  }
+                />
+              </div>
+              <div className="pox-row">
+                <div className="pox-row-text">
+                  <span>{t('wake')}</span>
+                  <p className="pox-hint">{t('wakeClips')}</p>
+                  <p
+                    className={
+                      status?.wakeState === 'error'
+                        ? 'pox-hint pox-error'
+                        : 'pox-hint'
+                    }
+                    role="status"
+                  >
+                    {t(
+                      status?.wakeState === 'error'
+                        ? 'wakeError'
+                        : !status?.ready
+                          ? 'wakeOffline'
+                          : status.wakeState === 'active'
+                            ? 'wakeActive'
+                            : status.wakeState === 'applying'
+                              ? 'wakeApplying'
+                              : selection?.customWake && !selection.takeover
+                                ? 'wakeWaiting'
+                                : 'wakeOriginal',
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  checked={selection?.customWake ?? settings.customWake}
+                  label={t('wake')}
+                  disabled={busy}
+                  onChange={(checked) => void toggle('customWake', checked)}
+                />
+              </div>
+              <div className="pox-row">
+                <div className="pox-row-text">
+                  <label htmlFor={`${fieldPrefix}-target`}>{t('target')}</label>
+                  <p className="pox-hint">{t('targetHint')}</p>
+                </div>
+                <div className="pox-control">
+                  <Input
+                    id={`${fieldPrefix}-target`}
+                    readOnly
+                    value={selection?.targetSession || t('none')}
+                  />
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                disabled={!selection?.targetSession}
+                onClick={() =>
+                  void run(async (signal) => {
+                    await choose('', signal);
+                  })
+                }
+              >
+                {t('clear')}
+              </Button>
+            </section>
             <section className="pox-group">
               <h3>{t('connection')}</h3>
               <div className="pox-row">
@@ -273,7 +557,6 @@ export function apply(ctx: ClientContext): void {
                         current && {
                           ...current,
                           enabled,
-                          ...(!enabled ? { takeover: false } : {}),
                         },
                     );
                   }}
@@ -284,12 +567,15 @@ export function apply(ctx: ClientContext): void {
               {field('bindHost')}
               {field('port')}
               <p className="pox-hint">{t('connectionHint')}</p>
-              <Button variant="outline" size="sm"
+              <Button
+                variant="outline"
+                size="sm"
                 type="button"
                 onClick={() =>
                   void run(async (signal) => {
-                    const value = await request<{ url: string }>(
+                    const value = await request(
                       'connection',
+                      z.object({ url: z.string() }),
                       {},
                       signal,
                     );
@@ -312,62 +598,28 @@ export function apply(ctx: ClientContext): void {
                 </label>
               )}
             </section>
-            <section className="pox-group">
-              <h3>{t('takeover')}</h3>
-              <div className="pox-row">
-                <div className="pox-row-text">
-                  <label htmlFor={`${fieldPrefix}-target`}>{t('target')}</label>
-                  <p className="pox-hint">{t('targetHint')}</p>
-                </div>
-                <div className="pox-control">
-                  <Input id={`${fieldPrefix}-target`} readOnly value={selection?.targetSession || t('none')} />
-                </div>
-              </div>
-              <Button variant="outline" size="sm"
-                type="button"
-                disabled={!selection?.targetSession}
-                onClick={() =>
-                  void run(async (signal) => {
-                    await choose('', signal);
-                    setSettings(
-                      (current) => current && { ...current, takeover: false },
-                    );
-                  })
-                }
-              >
-                {t('clear')}
-              </Button>
-              <div className="pox-row">
-                <div className="pox-row-text">
-                  <span>{t('takeoverSwitch')}</span>
-                  <p className="pox-hint">{t('takeoverHint')}</p>
-                </div>
-                <Switch
-                  checked={settings.takeover}
-                  label={t('takeoverSwitch')}
-                  disabled={busy || !settings.enabled || !selection?.targetSession}
-                  onChange={(takeover) => {
-                    setSettings(
-                      (current) => current && { ...current, takeover },
-                    );
-                  }}
-                />
-              </div>
-            </section>
             <div className="pox-actions pox-actions-end">
-              <Button variant="primary" size="sm"
+              <Button
+                variant="primary"
+                size="sm"
                 type="button"
                 onClick={() =>
                   void run(async (signal) => {
                     const {
                       tokenSet: _,
                       targetSession: _target,
+                      takeover: _takeover,
+                      breezeAutoStart: _breeze,
+                      customWake: _wake,
+                      continuous: _continuous,
+                      dialogueLights: _lights,
                       ...patch
                     } = settings;
                     const version = revision,
-                      value = await request<PublicSettings>(
+                      value = await request(
                         'settings',
-                        patch,
+                        publicSettingsSchema,
+                        patch.enabled ? patch : { ...patch, takeover: false },
                         signal,
                       );
                     if (signal.aborted) return;
@@ -381,7 +633,12 @@ export function apply(ctx: ClientContext): void {
               >
                 {t('save')}
               </Button>
-              <Button variant="outline" size="sm" type="button" onClick={() => void load()}>
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                onClick={() => void load()}
+              >
                 {t('reload')}
               </Button>
             </div>
@@ -419,12 +676,19 @@ export function apply(ctx: ClientContext): void {
                 </p>
               )}
               <div className="pox-actions">
-                <Button variant="outline" size="sm" type="button" onClick={() => void act('reconnect')}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => void act('reconnect')}
+                >
                   {t('reconnect')}
                 </Button>
                 {(['refresh', 'mic_on', 'mic_off', 'pause'] as const).map(
                   (action) => (
-                    <Button variant="outline" size="sm"
+                    <Button
+                      variant="outline"
+                      size="sm"
                       type="button"
                       key={action}
                       disabled={!status?.ready}
@@ -459,13 +723,21 @@ export function apply(ctx: ClientContext): void {
             </dl>
           </section>
         )}
-        {busy && <p className="pox-feedback" role="status">{t('busy')}</p>}
+        {busy && (
+          <p className="pox-feedback" role="status">
+            {t('busy')}
+          </p>
+        )}
         {error && (
           <p className="pox-error" role="alert">
             {error}
           </p>
         )}
-        {notice && <p className="pox-feedback" role="status">{notice}</p>}
+        {notice && (
+          <p className="pox-feedback" role="status">
+            {notice}
+          </p>
+        )}
       </div>
     );
   }

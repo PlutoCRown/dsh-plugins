@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto';
 import type { Recognition } from './types.js';
 
 export const COMMANDS = {
+  wake_on: 'sh /data/open-xiaoai/wake-v1/control.sh on',
+  wake_off: 'sh /data/open-xiaoai/wake-v1/control.sh off',
   refresh:
-    "printf 'model='; micocfg_model; printf '\\nrom='; uci -c /usr/share/mico get version.version.ROM; printf '\\nmic='; [ ! -f /tmp/mipns/mute ] && echo on || echo off",
-  mic_on:
-    'ubus -t1 -S call pnshelper event_notify \'{"src":3,"event":7}\'',
-  mic_off:
-    'ubus -t1 -S call pnshelper event_notify \'{"src":3,"event":8}\'',
+    "printf 'model='; micocfg_model; printf '\\nrom='; uci -c /usr/share/mico get version.version.ROM; printf '\\nmic='; [ ! -f /tmp/mipns/mute ] && echo on || echo off; if [ -f /tmp/dsh-wake-v1/until ]; then echo wake=leased; fi",
+  mic_on: 'ubus -t1 -S call pnshelper event_notify \'{"src":3,"event":7}\'',
+  mic_off: 'ubus -t1 -S call pnshelper event_notify \'{"src":3,"event":8}\'',
   pause: 'mphelper pause',
   abort_native: '/etc/init.d/mico_aivs_lab restart >/dev/null 2>&1',
 } as const;

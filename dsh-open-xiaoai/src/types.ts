@@ -1,6 +1,17 @@
+import type { z } from 'zod';
+import type {
+  publicSettingsSchema,
+  selectionSchema,
+  transportSchema,
+  statusSchema,
+} from './public.js';
 export interface Settings {
   enabled: boolean;
   takeover: boolean;
+  customWake: boolean;
+  continuous: boolean;
+  dialogueLights: boolean;
+  breezeAutoStart: boolean;
   bindHost: string;
   port: number;
   advertiseHost: string;
@@ -8,11 +19,8 @@ export interface Settings {
   targetSession: string;
   token: string;
 }
-export type PublicSettings = Omit<Settings, 'token'> & { tokenSet: boolean };
-export interface Selection {
-  targetSession: string;
-  takeover: boolean;
-}
+export type PublicSettings = z.infer<typeof publicSettingsSchema>;
+export type Selection = z.infer<typeof selectionSchema>;
 export interface Profile {
   dir?: string;
   home?: string;
@@ -23,6 +31,7 @@ export interface Agent {
   session: { id: string };
   status?: string;
   followup(message: unknown): void;
+  steer?(message: unknown): void;
 }
 export interface HostContext {
   get(name: 'profileContext'): Profile | undefined;
@@ -30,7 +39,28 @@ export interface HostContext {
     setup: () => void | (() => void | Promise<void>),
     label?: string,
   ): unknown;
-  on(event: 'dispose', listener: () => void | Promise<void>): unknown;
+  on(
+    event: 'agent/status',
+    listener: (event: { agent: Agent; status: string }) => void,
+  ): unknown;
+  on(
+    event: 'agent/pre-step',
+    listener: (
+      step: { agent: Agent; messages: StepMessage[]; signal: AbortSignal },
+      next: () => Promise<Decision>,
+    ) => Promise<Decision>,
+  ): unknown;
+  tools: { register(tool: VoiceTool): () => void };
+  skills: {
+    register(skill: {
+      name: string;
+      description: string;
+      source: string;
+      path: string;
+      content: string;
+      resourceBase: { kind: 'directory'; path: string };
+    }): () => void;
+  };
   connection: {
     fetch: {
       register(route: {
@@ -49,33 +79,42 @@ export interface Recognition {
   id: string;
   text: string;
 }
-export type ReceiptStatus =
-  'accepted' | 'delivered' | 'failed' | 'skipped';
+export type ReceiptStatus = 'accepted' | 'delivered' | 'failed' | 'skipped';
 export interface Receipt {
   id: string;
   sessionId: string;
   status: ReceiptStatus;
   at: number;
 }
-export interface TransportStatus {
-  listening: boolean;
-  connected: boolean;
-  ready: boolean;
-  clientVersion: string;
-  model: string;
-  rom: string;
-  mic: string;
-  playing: string;
-  lastSeen: number | null;
-  error: string;
-}
-export interface InputStatus {
-  busy: boolean;
-  lastText: string;
-  lastSession: string;
-  lastResult: string;
-  received: number;
-  delivered: number;
-}
+export type TransportStatus = z.infer<typeof transportSchema>;
+export type InputStatus = Omit<
+  z.infer<typeof statusSchema>,
+  | keyof TransportStatus
+  | keyof Selection
+  | 'breezeState'
+  | 'followupState'
+  | 'lightsError'
+>;
 export const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+export interface VoiceTool {
+  name: string;
+  description: string;
+  timeoutMs: number;
+  parameters: Record<string, unknown>;
+  output: {
+    schema: { type: 'string' };
+    render(args: unknown, value: string): { type: 'text'; text: string }[];
+  };
+  execute(
+    args: unknown,
+    execution: { agent?: Agent; signal: AbortSignal },
+  ): Promise<string>;
+}
+export interface StepMessage {
+  id: string;
+  source: { kind: string; rpcId?: string };
+}
+export type Decision =
+  { kind: 'reject' } | { kind: 'enter'; messages: unknown[] };

@@ -1,5 +1,7 @@
 # @plutocrown/dsh-plugin-tts
 
+> 已弃用。此目录保留旧版朗读源码和使用说明。小爱播报改用 [小爱语音工具](../dsh-open-xiaoai/README.md)，无需安装本插件。
+
 > 构建、TypeScript 配置和开发依赖由[仓库根工程配置](../README.md)统一管理。源码开发需要完整仓库；本插件的 `.tgz` 可独立安装和运行，不依赖父目录或其他插件。
 
 这是 [@memef1f1y/dsh-plugin-tts](https://github.com/1624318455/dsh-plugin-tts) **0.7.2** 的 fork。合成链路（Edge TTS、Index-TTS2、CosyVoice、GPT-SoVITS、Google Cloud TTS）沿用上游实现，Host 按提供方拆成 TypeScript 模块，浏览器界面改为 React 函数组件。
@@ -26,7 +28,7 @@ dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-plugin-tts-0.1.0
 
 ## 浏览器朗读
 
-在 DSH「设置 → 内置插件 → 语音 → TTS 提供者」中选择「浏览器朗读」，即可使用当前设备提供的音色。支持试听、消息朗读、自动朗读、暂停、继续和停止，以及语速、音调、音量设置；长文本在前端逐段播放，切换提供者、归档正在朗读的会话或停用插件时取消队列。
+在 DSH「设置 → 语音 → TTS 提供者」中选择「浏览器朗读」，即可使用当前设备提供的音色。支持试听、消息朗读、自动朗读、暂停、继续和停止，以及语速、音调、音量设置；长文本在前端逐段播放，切换提供者、归档正在朗读的会话或停用插件时取消队列。
 
 - 直接调用浏览器 Web Speech API，不向 DSH Host 发送文本进行合成，也不需要启动额外服务或配置 API 密钥。
 - 音色列表会随浏览器加载而更新，并标注本地／在线；在线音色仍需要联网。具体音色和调节效果取决于浏览器、系统与已安装语音包。

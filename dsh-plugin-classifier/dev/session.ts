@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { sessionIdSchema, catalogSchema, reportSchema } from '../src/types.js';
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 
@@ -73,4 +75,24 @@ export async function connect() {
     return result.value;
   }
   return { base, headers, call };
+}
+
+export async function connectClassifier() {
+  const sessionId = sessionIdSchema.parse(process.env.DSH_SESSION_ID);
+  const { base, headers } = await connect();
+  function url(route: string) {
+    const endpoint = new URL(`api/plutocrown-plugin-classifier/${route}`, base);
+    endpoint.searchParams.set('sessionId', sessionId);
+    return endpoint;
+  }
+  async function get<T>(route: string, schema: z.ZodType<T>) {
+    const response = await fetch(url(route), { headers });
+    if (!response.ok) throw new Error(`${route}: HTTP ${response.status}`);
+    return schema.parse(await response.json());
+  }
+  const catalog = await get('catalog', catalogSchema);
+  if (catalog.sessionId !== sessionId) throw new Error('Wrong session');
+  const scan = (id: string) =>
+    get(`scan?id=${encodeURIComponent(id)}`, reportSchema);
+  return { base, headers, url, catalog, scan };
 }

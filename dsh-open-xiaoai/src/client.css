@@ -123,11 +123,15 @@
   display: inline-flex;
   align-items: center;
 }
-.pox-target {
+button.pox-target {
   width: 28px;
+  height: 28px;
   padding: 0;
   flex: none;
   color: var(--dsw-alias-label-secondary);
+}
+button.pox-target > svg {
+  flex: none;
 }
 .pox-target[aria-pressed='true'] {
   color: var(--dsw-alias-state-business-primary);
@@ -152,4 +156,32 @@
   padding: 0;
   margin: 0;
   min-width: 0;
+}
+
+/* DSH constrains overlay views and publishes the composer's live height. */
+.pox-view {
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding-bottom: calc(var(--dsh-composer-height, 152px) + 8px);
+}
+.pox-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+  scrollbar-gutter: stable;
+  padding: 20px clamp(16px, 3vw, 28px) 32px;
+}
+.pox-view .pox {
+  max-width: 800px;
+  margin-inline: auto;
+}
+[data-conversation-tabs] .pox-hidden-tab {
+  display: none;
 }

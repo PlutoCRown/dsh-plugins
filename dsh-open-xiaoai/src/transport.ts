@@ -1,8 +1,37 @@
+import { z } from 'zod';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createServer, type Server } from 'node:http';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { COMMANDS, recognition } from './protocol.js';
+import { lightCommand, type Effect } from './lights.js';
 import type { Recognition, Settings, TransportStatus } from './types.js';
+
+const incoming = z.union([
+  z.object({
+    Response: z.object({
+      id: z.string(),
+      code: z.number().nullish(),
+      data: z.unknown().optional(),
+    }),
+  }),
+  z.object({
+    Event: z.object({ event: z.string(), data: z.unknown().optional() }),
+  }),
+]);
+const shellResult = z.object({
+  exit_code: z.literal(0),
+  stdout: z.string().optional(),
+});
+const playing = z.enum(['Playing', 'Paused', 'Idle']);
+const record = z.object({
+  tag: z.literal('record'),
+  bytes: z
+    .array(z.int().min(0).max(255))
+    .min(4)
+    .max(32768)
+    .refine((b) => b.length % 4 === 0),
+});
 
 interface Peer {
   socket: WebSocket;
@@ -15,6 +44,7 @@ interface Pending {
 }
 export class Transport {
   readonly status: TransportStatus = {
+    wakeState: 'offline',
     listening: false,
     connected: false,
     ready: false,
@@ -30,6 +60,9 @@ export class Transport {
   private sockets?: WebSocketServer;
   private peer?: Peer;
   private heartbeat?: ReturnType<typeof setInterval>;
+  private wakeQueue: Promise<void> = Promise.resolve();
+  private recording: Promise<void> = Promise.resolve();
+  private receive?: (data: Buffer) => void;
   private pending = new Map<string, Pending>();
   private settings?: Settings;
   constructor(
@@ -38,6 +71,7 @@ export class Transport {
       connection: { signal: AbortSignal; interrupt(): Promise<void> },
     ) => Promise<void>,
     private rpcTimeout = 12_000,
+    private onDisconnect?: () => void,
   ) {}
   async configure(settings: Settings): Promise<void> {
     const before = this.settings;
@@ -51,7 +85,7 @@ export class Transport {
       before.token === settings.token &&
       this.server
     )
-      return;
+      return this.updateWake(settings);
     await this.stop();
     this.settings = settings;
     if (!settings.enabled) return;
@@ -109,6 +143,8 @@ export class Transport {
         }
         peer.alive = false;
         peer.socket.ping();
+        if (this.status.ready && this.status.wakeState !== 'original')
+          void this.syncWake(peer, 'renew');
       }, 20_000);
       this.heartbeat.unref();
     } catch (error) {
@@ -127,6 +163,7 @@ export class Transport {
     this.peer = peer;
     Object.assign(this.status, {
       connected: true,
+      wakeState: 'offline',
       ready: false,
       clientVersion: '',
       model: '',
@@ -145,36 +182,36 @@ export class Transport {
       peer.alive = true;
     });
     socket.on('message', (raw, binary) => {
-      if (binary || this.peer !== peer) return;
-      let message;
+      if (this.peer !== peer || (binary && !this.receive)) return;
+      let data: unknown;
       try {
-        message = JSON.parse(raw.toString());
+        data = JSON.parse(raw.toString());
       } catch {
         return;
       }
-      if (!message || typeof message !== 'object') return;
+      if (binary) {
+        const frame = record.safeParse(data);
+        if (frame.success) this.receive?.(Buffer.from(frame.data.bytes));
+        return;
+      }
+      const parsed = incoming.safeParse(data);
+      if (!parsed.success) return;
       this.status.lastSeen = Date.now();
-      const response = message.Response;
-      if (
-        response &&
-        typeof response === 'object' &&
-        typeof response.id === 'string'
-      ) {
+      const message = parsed.data;
+      if ('Response' in message) {
+        const response = message.Response;
         const operation = this.pending.get(response.id);
         if (operation?.peer === peer)
           operation.finish(
-            typeof response.code === 'number' && response.code < 0
-              ? new Error('音箱执行请求失败。')
-              : undefined,
+            response.code ? new Error('音箱执行请求失败。') : undefined,
             response.data,
           );
-      } else if (message.Event && this.status.ready) {
+      } else if (this.status.ready) {
         const event = message.Event;
-        if (
-          event.event === 'playing' &&
-          ['Playing', 'Paused', 'Idle'].includes(event.data)
-        )
-          this.status.playing = event.data;
+        if (event.event === 'playing') {
+          const state = playing.safeParse(event.data);
+          if (state.success) this.status.playing = state.data;
+        }
         const input = recognition(event);
         if (input)
           void this.onText(input, {
@@ -192,6 +229,7 @@ export class Transport {
         this.status.clientVersion =
           typeof version === 'string' ? version.slice(0, 128) : '';
         this.status.ready = true;
+        void this.syncWake(peer, 'sync');
       }
     })().catch(() => {
       if (this.peer === peer) {
@@ -209,7 +247,9 @@ export class Transport {
     if (this.peer === peer) {
       this.peer = undefined;
       this.status.connected = false;
+      this.status.wakeState = 'offline';
       this.status.ready = false;
+      this.onDisconnect?.();
     }
   }
   private rpc(
@@ -248,14 +288,201 @@ export class Transport {
     action: keyof typeof COMMANDS,
     peer = this.peer,
   ): Promise<string> {
-    const result = (await this.rpc('run_shell', COMMANDS[action], peer)) as {
-      exit_code?: unknown;
-      stdout?: unknown;
-    } | null;
-    if (!result || result.exit_code !== 0)
-      throw new Error('音箱命令执行失败。');
-    return typeof result.stdout === 'string' ? result.stdout : '';
+    return this.run(COMMANDS[action], peer);
   }
+  private async run(command: string, peer = this.peer): Promise<string> {
+    const result = shellResult.safeParse(
+      await this.rpc('run_shell', command, peer),
+    );
+    if (!result.success) throw new Error('音箱命令执行失败。');
+    return result.data.stdout ?? '';
+  }
+  get speakerSignal(): AbortSignal {
+    if (!this.peer || !this.status.ready) throw new Error('音箱未就绪。');
+    return this.peer.lifetime.signal;
+  }
+  capture(signal: AbortSignal, receive: (data: Buffer) => void) {
+    const peer = this.peer;
+    const operation = this.recording.then(async () => {
+      if (!peer || this.peer !== peer || signal.aborted) return;
+      const active = AbortSignal.any([signal, peer.lifetime.signal]);
+      const checkMic = async () => {
+        const enabled = await this.run(
+          '[ ! -f /tmp/mipns/mute ] && echo on || echo off',
+          peer,
+        );
+        if (enabled.trim() !== 'on') throw new Error('麦克风未开启。');
+      };
+      await checkMic();
+      if (active.aborted) return;
+      let last = Date.now();
+      this.receive = (data) => {
+        if (active.aborted) return;
+        last = Date.now();
+        receive(data);
+      };
+      let stopping: Promise<void> | undefined;
+      const stop = () => {
+        this.receive = undefined;
+        if (this.peer === peer && !peer.lifetime.signal.aborted) {
+          // Never wait on an unrelated shell RPC before requesting a stop.
+          stopping ??= this.rpc('stop_recording', undefined, peer)
+            .then(() => {})
+            .catch(() => peer.socket.terminate());
+        }
+      };
+      active.addEventListener('abort', stop, { once: true });
+      try {
+        await this.rpc(
+          'start_recording',
+          {
+            pcm: 'mico_record',
+            channels: 1,
+            bits_per_sample: 32,
+            sample_rate: 16000,
+            period_size: 256,
+            buffer_size: 1024,
+          },
+          peer,
+        );
+        while (!active.aborted) {
+          await delay(500, undefined, { signal: active }).catch(() => {});
+          if (active.aborted) break;
+          if (Date.now() - last > 1800) throw new Error('音箱未返回音频。');
+          await checkMic();
+        }
+      } finally {
+        active.removeEventListener('abort', stop);
+        stop();
+        await stopping;
+      }
+    });
+    this.recording = operation.catch(() => {});
+    return operation;
+  }
+  async say(text: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    // POSIX single-quoted argument, including literal apostrophes. No model-provided command.
+    const quoted = text.replaceAll("'", "'\\''");
+    // LX06's last shell status belongs to the optional music resume, even
+    // after miplayer succeeded. Capture the actual player status in this RPC's
+    // shell, without patching the firmware or tolerating arbitrary exit 1s.
+    const command =
+      this.status.model === 'LX06'
+        ? [
+            `set -- '${quoted}'`,
+            'miplayer() { command miplayer "$@"; dsh_play_rc=$?; return "$dsh_play_rc"; }',
+            '. /usr/sbin/tts_play.sh',
+            'dsh_script_rc=$?',
+            'exit "${dsh_play_rc:-$dsh_script_rc}"',
+          ].join('\n')
+        : `/usr/sbin/tts_play.sh '${quoted}'`;
+    const response = await this.run(command);
+    const status = response.match(/"code"\s*:\s*(-?\d+)/);
+    if (status && status[1] !== '0') throw new Error('音箱拒绝播放。');
+    signal.throwIfAborted();
+  }
+  private stream?: AbortController;
+  async play(samples: Buffer, signal: AbortSignal) {
+    const peer = this.peer;
+    if (!peer || !this.status.ready) throw new Error('音箱未就绪。');
+    if (this.stream) throw new Error('正在播放其他语音。');
+    const control = new AbortController();
+    const active = AbortSignal.any([
+      signal,
+      peer.lifetime.signal,
+      control.signal,
+    ]);
+    active.throwIfAborted();
+    this.stream = control;
+    try {
+      await this.rpc(
+        'start_play',
+        {
+          pcm: 'noop',
+          channels: 1,
+          bits_per_sample: 16,
+          sample_rate: 24000,
+          period_size: 240,
+          buffer_size: 960,
+        },
+        peer,
+      );
+      // The Open-XiaoAI client expects a binary JSON Stream, not an AppMessage envelope.
+      // Pace 40 ms chunks so its aplay queue cannot overrun or time out on long clips.
+      const start = performance.now();
+      for (let at = 0; at < samples.length; at += 1920) {
+        active.throwIfAborted();
+        const frame = Buffer.from(
+          JSON.stringify({
+            id: randomUUID(),
+            tag: 'play',
+            bytes: [...samples.subarray(at, at + 1920)],
+          }),
+        );
+        await new Promise<void>((resolve, reject) =>
+          peer.socket.send(frame, { binary: true }, (error) =>
+            error ? reject(error) : resolve(),
+          ),
+        );
+        const due = start + Math.min(at + 1920, samples.length) / 48;
+        await delay(Math.max(0, due - performance.now()), undefined, {
+          signal: active,
+        });
+      }
+      await delay(120, undefined, { signal: active });
+    } finally {
+      try {
+        if (this.peer === peer) await this.rpc('stop_play', undefined, peer);
+      } finally {
+        this.stream = undefined;
+      }
+    }
+  }
+  async light(effect: Effect) {
+    if (!this.status.ready || this.status.model !== 'LX06') {
+      if (effect !== 'off') throw new Error('对话灯效需要已连接的 LX06。');
+      return;
+    }
+    await this.run(lightCommand(effect));
+  }
+  async updateWake(settings: Settings) {
+    this.settings = settings;
+    if (this.peer && this.status.ready) await this.syncWake(this.peer, 'sync');
+  }
+
+  // Serialize lease renewal and release. A late response from a replaced
+  // WebSocket must never update the new speaker's state.
+  private syncWake(peer: Peer, mode: 'sync' | 'renew' | 'release') {
+    this.wakeQueue = this.wakeQueue.then(async () => {
+      if (peer !== this.peer || !this.status.ready) return;
+      const enabled =
+        mode !== 'release' &&
+        this.settings?.enabled &&
+        this.settings.takeover &&
+        this.settings.targetSession &&
+        this.settings.customWake;
+      if (!enabled && this.status.wakeState === 'original') return;
+      if (enabled && this.status.wakeState === 'active' && mode === 'sync')
+        return;
+      if (this.status.model !== 'LX06') {
+        this.status.wakeState = enabled ? 'error' : 'original';
+        return;
+      }
+      if (mode !== 'renew') this.status.wakeState = 'applying';
+      try {
+        const result = await this.shell(enabled ? 'wake_on' : 'wake_off', peer);
+        if (this.peer !== peer) return;
+        const expected = enabled ? 'active' : 'original';
+        this.status.wakeState = result.trim() === expected ? expected : 'error';
+      } catch {
+        // Keep native speech recognition available if the optional pack is missing.
+        if (this.peer === peer) this.status.wakeState = 'error';
+      }
+    });
+    return this.wakeQueue;
+  }
+
   private async refresh(peer = this.peer): Promise<void> {
     const output = await this.shell('refresh', peer);
     if (this.peer !== peer) throw new Error('音箱连接已变更。');
@@ -265,6 +492,9 @@ export class Transport {
         return [line.slice(0, split), line.slice(split + 1, split + 129)];
       }),
     );
+    if (!this.status.ready)
+      this.status.wakeState =
+        fields.wake === 'leased' ? 'applying' : 'original';
     for (const key of ['model', 'rom', 'mic'] as const)
       if (typeof fields[key] === 'string') this.status[key] = fields[key];
   }
@@ -278,6 +508,7 @@ export class Transport {
     if (value === 'refresh') return this.refresh();
     if (value !== 'mic_on' && value !== 'mic_off' && value !== 'pause')
       throw new Error('不支持的音箱操作。');
+    if (value === 'pause') this.stream?.abort();
     const peer = this.peer;
     await this.shell(value, peer);
     if (this.peer === peer && value !== 'pause')
@@ -294,6 +525,8 @@ export class Transport {
   async stop(): Promise<void> {
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = undefined;
+    if (this.peer && this.status.ready)
+      await this.syncWake(this.peer, 'release');
     if (this.peer) {
       const peer = this.peer;
       this.disconnected(peer);

@@ -1,11 +1,11 @@
 {
   "meta": {
     "title": "Open-XiaoAI",
-    "description": "Native XiaoAI recognition, connection settings and conversation selection."
+    "description": "XiaoAI voice takeover, conversation selection and playback."
   },
   "ui": {
     "title": "Open-XiaoAI",
-    "subtitle": "Send native XiaoAI recognition to a DSH conversation. Read replies in DSH.",
+    "subtitle": "Voice switches take effect immediately. Save changes to the speaker connection below.",
     "connection": "Speaker connection",
     "enabled": "Enable Open-XiaoAI input",
     "peerAddress": "Speaker IP address",
@@ -15,15 +15,23 @@
     "connectionHint": "The speaker needs an installed Open-XiaoAI client. Save and put the dedicated connection URL in its server.txt.",
     "reveal": "Show the dedicated speaker connection URL",
     "secretHint": "This URL contains a connection token. Use it only to configure your speaker.",
-    "takeover": "Input takeover",
-    "takeoverSwitch": "Send native recognition to DSH",
-    "takeoverHint": "Choose a conversation first. Only final recognition is accepted, after interrupting the native answer. Busy or failed deliveries are not queued for later execution.",
+    "takeover": "Speaker takeover",
+    "takeoverHint": "Send speaker input to the selected conversation. Turning takeover off blocks new input and playback while retaining the connection and target.",
+    "continuous": "Continuous conversation",
+    "continuousHint": "Only after XiaoAI voice input. Speak during generation or within 5 seconds after the reply. Recognition pauses during playback. Audio is streamed over the LAN for local recognition without saving recordings.",
+    "dialogueLights": "Conversation lights",
+    "dialogueLightsHint": "On LX06, purple lights flow while thinking or synthesizing speech. The speaking and listening effects indicate playback and follow-up time. Lights turn off when the conversation ends.",
+    "lightsError": "Lights are unavailable. Voice conversations can continue.",
+    "followup_listening": "Listening for additional input",
+    "followup_playing": "Recognition paused during playback",
+    "followup_waiting": "Ready for a follow-up",
+    "followup_error": "Follow-up unavailable. Check the speaker mic and local recognition setup.",
     "target": "XiaoAI main conversation",
     "none": "Not selected",
     "targetHint": "Open a conversation and use its speaker icon in the upper-right corner. Choosing a conversation does not enable takeover.",
     "choose": "Use as the XiaoAI main conversation",
     "chosen": "This is the XiaoAI main conversation",
-    "chosenOff": "This is the XiaoAI main conversation; input takeover is off",
+    "chosenOff": "XiaoAI main conversation, takeover off",
     "clear": "Clear the conversation and pause takeover",
     "state": "Connection status",
     "listening": "Listening",
@@ -48,6 +56,20 @@
     "saved": "Settings saved.",
     "loading": "Loading…",
     "reload": "Reload",
-    "busy": "Working…"
+    "busy": "Working…",
+    "voice": "Voice controls",
+    "breeze": "Start Breeze TTS on demand",
+    "breezeHint": "Start for new speech and release memory after one idle minute. Manually started services remain available when off.",
+    "breezeStarting": "Loading the model…",
+    "breezeRunning": "Plugin-managed Breeze is running",
+    "breezeIdle": "No model loaded by this plugin",
+    "wake": "Custom wake replies",
+    "wakeClips": "嗯？ · 在哦～ · 我在 · 怎么啦～",
+    "wakeOriginal": "Using the original sounds. Custom replies require takeover.",
+    "wakeOffline": "Waiting for the speaker to connect.",
+    "wakeActive": "Using preset replies. Turn off this switch or takeover to restore the original sounds.",
+    "wakeApplying": "Syncing wake replies…",
+    "wakeError": "Could not sync wake replies. Check the voice pack on the speaker.",
+    "wakeWaiting": "Saved. Custom replies will start when takeover is enabled."
   }
 }

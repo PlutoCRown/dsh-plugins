@@ -1,4 +1,5 @@
 import type {
+  Agent,
   HostContext,
   InputStatus,
   Recognition,
@@ -22,10 +23,12 @@ export class InputService {
     private store: Store,
     private settings: () => Settings,
     private createMessage: (input: unknown) => unknown,
+    private onDelivery?: (agent: Agent, message: unknown) => void,
   ) {}
   async accept(
     event: Recognition,
     connection: { signal: AbortSignal; interrupt(): Promise<void> },
+    continuation?: Agent,
   ): Promise<void> {
     const selected = this.settings();
     const epoch = this.admissionEpoch;
@@ -61,7 +64,14 @@ export class InputService {
         String(found.agent.session.id) !== selected.targetSession
       )
         throw new Error('目标会话不可访问，请重新选择主会话。');
-      if (found.agent.status === 'running') {
+      const canContinue = () =>
+        continuation === found.agent &&
+        this.settings().continuous &&
+        this.settings().targetSession === selected.targetSession;
+      if (
+        (continuation && !canContinue()) ||
+        (found.agent.status === 'running' && !canContinue())
+      ) {
         await this.store.finish(event.id, 'skipped');
         this.status.lastResult = '主会话正在处理其他请求，本条未接管';
         return;
@@ -88,9 +98,13 @@ export class InputService {
       // The durable claim precedes both stopping the native answer and enqueueing physical instructions.
       await connection.interrupt();
       admitted();
-      if (found.agent.status === 'running')
+      if (continuation && !canContinue()) throw new Error('连续对话已停止。');
+      const steer = found.agent.status === 'running';
+      if (steer && !(canContinue() && found.agent.steer))
         throw new Error('主会话已开始处理其他请求，本条未注入。');
-      found.agent.followup(message);
+      this.onDelivery?.(found.agent, message);
+      if (steer) found.agent.steer?.(message);
+      else found.agent.followup(message);
       await this.store.finish(event.id, 'delivered');
       this.status.delivered++;
       this.status.lastResult = '已送入 DSH 主会话';

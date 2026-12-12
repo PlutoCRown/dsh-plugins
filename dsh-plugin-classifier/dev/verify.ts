@@ -1,21 +1,8 @@
 import fs from 'node:fs/promises';
-import { connect } from './session.js';
-import type { Catalog } from '../src/types.js';
+import { connectClassifier } from './session.js';
 import type { ScanReport } from '../src/scanner.js';
 
-const { base, headers } = await connect();
-async function get<T>(route: string): Promise<T> {
-  const response = await fetch(
-    new URL(`plugin-classifier/${route}`, base),
-    { headers },
-  );
-  if (!response.ok)
-    throw new Error(
-      `${route}: HTTP ${response.status}: ${await response.text()}`,
-    );
-  return (await response.json()) as T;
-}
-const catalog = await get<Catalog>('catalog?refresh=1');
+const { headers, url, catalog, scan } = await connectClassifier();
 console.log(
   JSON.stringify({
     plugins: catalog.plugins.length,
@@ -31,7 +18,6 @@ const names = [
   'dsh-persona',
   'dsh-agent-instructions',
   'dsh-time-context',
-  'dsh-better-sidebar',
   'dsh-agent-preset',
   'dsh-skill-filesystem',
   '@plutocrown/dsh-plugin-classifier',
@@ -46,9 +32,7 @@ for (const name of names) {
     console.log(JSON.stringify({ name, missing: true }));
     continue;
   }
-  const report = await get<ScanReport>(
-    `scan?id=${encodeURIComponent(item.id)}`,
-  );
+  const report = await scan(item.id);
   reports[item.id] = report;
   console.log(
     JSON.stringify({
@@ -68,20 +52,15 @@ await fs.writeFile(
   new URL('../outputs/live-verification.json', import.meta.url),
   JSON.stringify({ catalog, reports }, null, 2),
 );
-const unauthorized = await fetch(
-  new URL('plugin-classifier/catalog', base),
-);
-const traversal = await fetch(
-  new URL('plugin-classifier/scan?id=../../etc/passwd', base),
-  {
-    headers,
-  },
-);
+const unauthorized = await fetch(url('catalog'));
+const traversal = await fetch(url('scan?id=../../etc/passwd'), {
+  headers,
+});
 console.log(
   JSON.stringify({
     unauthenticatedStatus: unauthorized.status,
     arbitraryPathStatus: traversal.status,
   }),
 );
-if (unauthorized.status !== 403 || traversal.status !== 404)
+if (![401, 403].includes(unauthorized.status) || traversal.status !== 400)
   process.exitCode = 1;

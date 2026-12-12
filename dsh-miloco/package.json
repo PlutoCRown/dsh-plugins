@@ -1,6 +1,6 @@
 {
   "name": "@plutocrown/dsh-miloco",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "米家设备、米家自动化与 Miloco 事件接入 DeepSeek Harness。",
   "publishConfig": {

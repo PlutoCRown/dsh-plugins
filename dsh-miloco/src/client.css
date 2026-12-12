@@ -2,11 +2,15 @@
   display: inline-flex;
   align-items: center;
 }
-.pcm-session-target {
+button.pcm-session-target {
   width: 28px;
+  height: 28px;
   padding: 0;
   flex: none;
   color: var(--dsw-alias-label-secondary);
+}
+button.pcm-session-target > svg {
+  flex: none;
 }
 .pcm-session-target[aria-pressed='true'] {
   color: var(--dsw-alias-state-business-primary);

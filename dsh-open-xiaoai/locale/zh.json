@@ -1,11 +1,11 @@
 {
   "meta": {
     "title": "小爱音箱",
-    "description": "Open-XiaoAI 原生识别接入、连接设置与主会话选择。"
+    "description": "小爱音箱语音接管、主会话选择与播报。"
   },
   "ui": {
     "title": "小爱音箱",
-    "subtitle": "将小爱原生识别文字送入 DSH 主会话，回答在对话中查看。",
+    "subtitle": "语音开关即时生效。修改音箱连接信息后，请保存设置。",
     "connection": "音箱连接",
     "enabled": "启用 Open-XiaoAI 接入",
     "peerAddress": "音箱 IP 地址",
@@ -15,15 +15,23 @@
     "connectionHint": "音箱需要已部署 Open-XiaoAI 客户端。保存后，将专用连接地址写入音箱客户端的 server.txt。",
     "reveal": "显示音箱专用连接地址",
     "secretHint": "该地址包含连接令牌，仅用于配置你的音箱。",
-    "takeover": "输入接管",
-    "takeoverSwitch": "将原生识别交给 DSH 回答",
-    "takeoverHint": "先选择主会话再开启。每次只接收最终识别文字，交接前中断小爱原生回答。主会话忙碌或连接失败时不排队补执行。",
+    "takeover": "音箱接管",
+    "takeoverHint": "开启后，小爱语音交给主会话。关闭后停止接收新语音并禁止新的播报，保留连接与主会话。",
+    "continuous": "连续对话",
+    "continuousHint": "仅小爱语音触发。回复生成时可继续说，播报时暂停识别，回复结束后再听 5 秒。音频通过局域网传到本机识别，不保存录音。",
+    "dialogueLights": "对话灯效",
+    "dialogueLightsHint": "LX06 思考和合成语音时显示流动紫光，播报时亮起，等待追问时恢复聆听灯。对话结束自动熄灭。",
+    "lightsError": "灯效暂时不可用，语音对话不受影响。",
+    "followup_listening": "正在听取补充",
+    "followup_playing": "播报中，暂停识别",
+    "followup_waiting": "可以直接追问",
+    "followup_error": "连续对话不可用，请检查音箱麦克风和本地识别环境。",
     "target": "小爱主会话",
     "none": "尚未选择",
     "targetHint": "打开目标对话，点击右上角的小爱音箱图标即可选择。选择会话不会自动开启接管。",
     "choose": "设为小爱主会话",
     "chosen": "当前是小爱主会话",
-    "chosenOff": "当前是小爱主会话；输入接管已关闭",
+    "chosenOff": "当前是小爱主会话，接管已关闭",
     "clear": "清除主会话并暂停接管",
     "state": "连接状态",
     "listening": "正在监听",
@@ -48,6 +56,20 @@
     "saved": "设置已保存。",
     "loading": "正在读取…",
     "reload": "重新读取",
-    "busy": "正在处理…"
+    "busy": "正在处理…",
+    "voice": "语音控制",
+    "breeze": "按需启动 Breeze TTS",
+    "breezeHint": "合成新语音时自动启动，空闲 1 分钟后释放内存。关闭后仍可使用手动启动的服务。",
+    "breezeStarting": "正在加载模型…",
+    "breezeRunning": "插件托管的 Breeze 正在运行",
+    "breezeIdle": "插件未占用模型内存",
+    "wake": "自定义唤醒回应",
+    "wakeClips": "嗯？　·　在哦～　·　我在　·　怎么啦～",
+    "wakeOriginal": "当前使用小爱原声。开启后随音箱接管生效。",
+    "wakeOffline": "音箱未连接，就绪后自动同步。",
+    "wakeActive": "正在使用预制回应。关闭此开关或暂停接管可恢复原声。",
+    "wakeApplying": "正在同步唤醒回应…",
+    "wakeError": "唤醒音同步失败，请检查音箱上的语音包。",
+    "wakeWaiting": "已保留选择，开启音箱接管后生效。"
   }
 }

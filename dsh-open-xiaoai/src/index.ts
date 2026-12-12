@@ -1,3 +1,10 @@
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { FollowUp } from './followup.js';
+import { DialogueLights } from './lights.js';
+import { Breeze } from './breeze.js';
+import { takeoverSchema } from './public.js';
+import { Speech, VoiceSource, registerVoice } from './tools.js';
 import { z } from 'zod';
 import { Store, stateDirectory, validSession } from './store.js';
 import { loadCreateUserMessage } from './runtime.js';
@@ -6,27 +13,68 @@ import { Transport } from './transport.js';
 import { messageOf, type HostContext } from './types.js';
 
 export const name = 'plutocrown-open-xiaoai';
-export const inject = ['connection', 'sessionController'];
+export const inject = ['connection', 'sessionController', 'tools', 'skills'];
 export const API = '/api/plutocrown-open-xiaoai/';
 export async function apply(ctx: HostContext): Promise<void> {
   const lifetime = new AbortController();
-  ctx.on('dispose', () => lifetime.abort());
+  ctx.effect(() => () => lifetime.abort());
   const store = new Store(stateDirectory(ctx.get('profileContext')));
   let settings = await store.settings(),
     disposed = false;
-  const createMessage = await loadCreateUserMessage(
-    ctx.get('profileContext'),
-  );
+  const createMessage = await loadCreateUserMessage(ctx.get('profileContext'));
   if (lifetime.signal.aborted) return;
+  const home = process.env.BREEZE_HOME || join(store.directory, 'breeze');
+  const origin = new VoiceSource((agent, voice) => {
+    lights.turn(agent, voice);
+    followup.turn(agent, voice);
+  });
   const input = new InputService(
     ctx,
     store,
     () => settings,
     createMessage,
+    (agent, message) => origin.mark(agent, message),
   );
-  const transport = new Transport((event, connection) =>
-    input.accept(event, connection),
+  const transport: Transport = new Transport(
+    (event, connection) => input.accept(event, connection, followup.owner),
+    undefined,
+    () => void lights.reset(),
   );
+  const lights = new DialogueLights(
+    () => settings,
+    (effect) => transport.light(effect),
+  );
+  const followup: FollowUp = new FollowUp(
+    transport,
+    home,
+    () => settings,
+    (agent, text, signal) =>
+      input.accept(
+        { text, id: randomBytes(32).toString('hex') },
+        { signal, async interrupt() {} },
+        agent,
+      ),
+  );
+  followup.onWaiting = (active) => lights.listening(active);
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'idle') {
+      followup.idle(agent);
+      lights.idle(agent);
+    }
+  });
+  const breeze = new Breeze(home, () => settings.breezeAutoStart);
+  const speech = new Speech(
+    store.directory,
+    () => settings,
+    transport,
+    (text, signal) => breeze.generate(text, signal),
+    (active) => {
+      followup.playback(active);
+      lights.playback(active);
+    },
+    (active) => lights.synthesis(active),
+  );
+  registerVoice(ctx, speech, origin, () => settings, createMessage);
   let queue: Promise<unknown> = Promise.resolve();
   const exclusive = <T>(action: () => Promise<T>): Promise<T> => {
     const next = queue.then(async () => {
@@ -36,12 +84,15 @@ export async function apply(ctx: HostContext): Promise<void> {
     queue = next.catch(() => {});
     return next;
   };
-  ctx.on('dispose', async () => {
+  ctx.effect(() => async () => {
     disposed = true;
     lifetime.abort();
+    followup.stop();
+    speech.reset();
     input.dispose();
     await queue;
-    await transport.stop();
+    await lights.reset();
+    await Promise.all([transport.stop(), breeze.reset(true)]);
   });
   const publicSettings = () => {
     const { token, ...value } = settings;
@@ -50,6 +101,10 @@ export async function apply(ctx: HostContext): Promise<void> {
   const selection = () => ({
     targetSession: settings.targetSession,
     takeover: settings.takeover,
+    continuous: settings.continuous,
+    dialogueLights: settings.dialogueLights,
+    customWake: settings.customWake,
+    breezeAutoStart: settings.breezeAutoStart,
   });
   const route = (
     path: string,
@@ -108,8 +163,28 @@ export async function apply(ctx: HostContext): Promise<void> {
         if (value.takeover === true)
           await existingSession(settings.targetSession, request.signal);
         request.signal.throwIfAborted();
+        const auto = settings.breezeAutoStart;
         settings = await store.update(value);
-        if (!settings.takeover || !settings.enabled) input.pause();
+        if (!settings.continuous || !settings.enabled || !settings.takeover)
+          followup.stop();
+        await lights.sync();
+        if (auto && !settings.breezeAutoStart) await breeze.reset();
+        if (
+          Object.keys(value).length === 1 &&
+          Object.hasOwn(value, 'breezeAutoStart')
+        )
+          return;
+        if (
+          Object.keys(value).length === 1 &&
+          Object.hasOwn(value, 'customWake')
+        ) {
+          await transport.updateWake(settings);
+          return;
+        }
+        if (!settings.takeover || !settings.enabled) {
+          input.pause();
+          speech.reset();
+        }
         await transport.configure(settings);
       });
     }
@@ -125,18 +200,49 @@ export async function apply(ctx: HostContext): Promise<void> {
           value.sessionId,
           request.signal,
         );
+        const previous = settings.targetSession;
         settings = await store.update({
           targetSession,
           ...(!targetSession ? { takeover: false } : {}),
         });
+        if (previous !== targetSession) {
+          followup.stop();
+          speech.reset();
+          await lights.reset();
+        }
         if (!targetSession) input.pause();
+        await transport.updateWake(settings);
       });
     }
     return selection();
   });
+  route('takeover', ['POST'], async (request) => {
+    const { sessionId, takeover } = takeoverSchema.parse(await body(request));
+    return exclusive(async () => {
+      if (sessionId !== settings.targetSession)
+        throw new Error('主会话已改变，请刷新后重试。');
+      if (takeover) {
+        if (!settings.enabled) throw new Error('请先在设置中启用音箱连接。');
+        await existingSession(sessionId, request.signal);
+      }
+      request.signal.throwIfAborted();
+      settings = await store.update({ takeover });
+      if (!takeover) {
+        followup.stop();
+        input.pause();
+        speech.reset();
+        await lights.reset();
+      }
+      await transport.updateWake(settings);
+      return selection();
+    });
+  });
   route('status', ['GET'], async () => ({
     ...transport.status,
     ...input.status,
+    breezeState: breeze.state,
+    followupState: followup.state,
+    lightsError: lights.failed,
     ...selection(),
   }));
   route('connection', ['POST'], async (request) => {
@@ -147,7 +253,13 @@ export async function apply(ctx: HostContext): Promise<void> {
     const value = z
       .strictObject({ action: z.unknown() })
       .parse(await body(request));
-    await exclusive(() => transport.action(value.action));
+    await exclusive(async () => {
+      if (value.action === 'mic_off' || value.action === 'reconnect') {
+        followup.stop();
+        await lights.reset();
+      }
+      return transport.action(value.action);
+    });
     return { ...transport.status };
   });
   if (!disposed)

@@ -1,12 +1,5 @@
 import { z } from 'zod';
-import {
-  mkdir,
-  readFile,
-  rename,
-  open,
-  rm,
-  chmod,
-} from 'node:fs/promises';
+import { mkdir, readFile, rename, open, rm, chmod } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isIP } from 'node:net';
@@ -24,11 +17,12 @@ export const stateDirectory = (profile?: Profile): string =>
     'data',
     'plutocrown-open-xiaoai',
   );
-export async function readJson<T>(path: string, missing: T): Promise<T> {
+async function readJson(path: string, missing: unknown): Promise<unknown> {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as T;
+    return JSON.parse(await readFile(path, 'utf8'));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return missing;
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return missing;
     throw new Error('无法读取小爱音箱配置或去重记录，请修复文件后重试。');
   }
 }
@@ -55,6 +49,10 @@ export async function writePrivate(
 export const defaults = (): Settings => ({
   enabled: false,
   takeover: false,
+  customWake: false,
+  continuous: false,
+  dialogueLights: false,
+  breezeAutoStart: true,
   bindHost: '0.0.0.0',
   port: 4399,
   advertiseHost: '',
@@ -68,6 +66,10 @@ export const validSession = (value: unknown): value is string =>
 const settingsFields = z.object({
   enabled: z.boolean(),
   takeover: z.boolean(),
+  customWake: z.boolean(),
+  continuous: z.boolean(),
+  dialogueLights: z.boolean(),
+  breezeAutoStart: z.boolean(),
   bindHost: z
     .string()
     .refine((value) => Boolean(isIP(value)), '监听地址必须是 IP 地址。'),
@@ -91,31 +93,30 @@ const settingsFields = z.object({
   targetSession: sessionSchema,
   token: z.string().regex(/^[a-zA-Z0-9_-]{32,128}$/),
 });
-const settingsSchema = settingsFields
+// Apply defaults only to persisted records. Zod also fills defaults on a partial
+// object, which would silently undo a disabled switch on an unrelated update.
+const storedFields = settingsFields.extend({
+  breezeAutoStart: z.boolean().default(true),
+  customWake: z.boolean().default(false),
+  continuous: z.boolean().default(false),
+  dialogueLights: z.boolean().default(false),
+});
+const settingsSchema = storedFields
   .refine(
     (value) =>
       !value.enabled || Boolean(value.peerAddress && value.advertiseHost),
     '启用接入前，请填写设备 IP 和 DSH 主机地址。',
   )
   .refine(
-    (value) =>
-      !value.takeover || Boolean(value.enabled && value.targetSession),
+    (value) => !value.takeover || Boolean(value.enabled && value.targetSession),
     '请先启用接入，并在对话右上角选择小爱主会话。',
   );
-const settingsPatch = settingsFields
-  .omit({ token: true })
-  .partial()
-  .strict();
+const settingsPatch = settingsFields.omit({ token: true }).partial().strict();
 const receiptsSchema = z.array(
   z.object({
     id: z.string().regex(/^[a-f0-9]{64}$/),
     sessionId: sessionSchema,
-    status: z.enum([
-      'accepted',
-      'delivered',
-      'failed',
-      'skipped',
-    ]),
+    status: z.enum(['accepted', 'delivered', 'failed', 'skipped']),
     at: z.number(),
   }),
 );
@@ -136,8 +137,8 @@ export class Store {
   async settings(): Promise<Settings> {
     return this.exclusive(async () => {
       const path = join(this.directory, 'settings.json'),
-        current = await readJson<Settings | null>(path, null);
-      if (current) return validate(current);
+        current = await readJson(path, undefined);
+      if (current !== undefined) return validate(current);
       const value = validate({ ...defaults(), ...this.initial });
       await writePrivate(path, value);
       return value;
@@ -148,17 +149,14 @@ export class Store {
     return this.exclusive(async () => {
       const parsed = settingsPatch.parse(patch);
       const path = join(this.directory, 'settings.json'),
-        current = await readJson<Settings>(path, defaults());
+        current = storedFields.parse(await readJson(path, undefined));
       const next = validate({ ...current, ...parsed });
       await writePrivate(path, next);
       return next;
     });
   }
   async receipts(): Promise<Receipt[]> {
-    const rows = await readJson<Receipt[]>(
-      join(this.directory, 'receipts.json'),
-      [],
-    );
+    const rows = await readJson(join(this.directory, 'receipts.json'), []);
     const result = receiptsSchema.safeParse(rows);
     if (!result.success) throw new Error('小爱去重记录格式错误。');
     return result.data;

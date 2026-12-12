@@ -1,26 +1,15 @@
 import fs from 'node:fs/promises';
-import { connect } from './session.js';
-import type { Catalog } from '../src/types.js';
+import { connectClassifier } from './session.js';
 import type { ScanReport } from '../src/scanner.js';
 
-const { base, headers } = await connect();
-async function get<T>(route: string): Promise<T> {
-  const res = await fetch(new URL(`plugin-classifier/${route}`, base), {
-    headers,
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as T;
-}
-const catalog = await get<Catalog>('catalog');
+const { base, headers, catalog, scan } = await connectClassifier();
 const reports: Record<string, ScanReport> = {};
 let index = 0;
 const start = Date.now();
 async function worker(): Promise<void> {
   while (index < catalog.plugins.length) {
     const plugin = catalog.plugins[index++];
-    reports[plugin.id] = await get<ScanReport>(
-      `scan?id=${encodeURIComponent(plugin.id)}`,
-    );
+    reports[plugin.id] = await scan(plugin.id);
     if (Object.keys(reports).length % 50 === 0)
       console.log(
         `Scanned ${Object.keys(reports).length}/${catalog.plugins.length}`,
@@ -59,7 +48,9 @@ const summary = {
   errors,
   modulesWithUnresolved: entries.filter((report) => report.unresolved.length)
     .length,
-  clientGraphContainsClassifier: html.includes('@plutocrown/dsh-plugin-classifier'),
+  clientGraphContainsClassifier: html.includes(
+    '@plutocrown/dsh-plugin-classifier',
+  ),
 };
 await fs.mkdir(new URL('../outputs/', import.meta.url), { recursive: true });
 await fs.writeFile(

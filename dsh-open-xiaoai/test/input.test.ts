@@ -248,3 +248,20 @@ test('settings persist per profile, reject implicit takeover/secret changes, and
   expect(f.messages).toEqual([]);
   expect(f.interruptions()).toBe(0);
 });
+
+test('a follow-up steers only its own active voice turn and never a different busy agent', async () => {
+  const f = await fixture();
+  const agent = f.agents.get('session-a')!;
+  agent.status = 'running';
+  const steered: unknown[] = [];
+  agent.steer = (message) => steered.push(message);
+  f.settings.continuous = true;
+  await f.input.accept(event('follow'), f.connection, agent);
+  await f.input.accept(event('follow'), f.connection, agent);
+  await f.input.accept(event('other'), f.connection, f.agents.get('session-b'));
+  f.settings.continuous = false;
+  await f.input.accept(event('closed'), f.connection, agent);
+  expect(steered).toHaveLength(1);
+  expect(f.messages).toHaveLength(0);
+  expect(f.input.status.delivered).toBe(1);
+});

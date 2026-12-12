@@ -1,9 +1,9 @@
 {
   "name": "@plutocrown/dsh-plugin-classifier",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
-  "description": "Classify installed DSH plugins by tools, context operations, skills and UI capabilities in the built-in Plugins settings tabs.",
+  "description": "Classify plugins active in the current DSH session by tools, context operations, skills and UI capabilities in a conversation tab.",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -32,7 +32,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.2.2-rc.1"
+    "dsh": ">=0.3.0-alpha.1"
   },
   "dependencies": {
     "acorn": "8.19.0",
@@ -46,7 +46,9 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-api-remote-access",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-locale"

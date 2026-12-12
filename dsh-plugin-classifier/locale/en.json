@@ -1,12 +1,10 @@
 {
   "meta": {
     "title": "Plugin classifier",
-    "description": "Inspect potential tools, context operations, skills and UI slots in installed plugins, including disabled entries."
+    "description": "Inspect active plugins by tool, context, skill and UI capabilities in the session’s Plugin classifier tab."
   },
   "ui": {
     "title": "Plugin classifier",
-    "tabTitle": "By type",
-    "subtitle": "Inspect potential capabilities, including disabled code paths.",
     "summary": "Static capability inventory",
     "policy": "Reads installed files without executing audited plugins. Includes disabled branches.",
     "search": "Search plugins, tools, skills or slots",
@@ -42,8 +40,6 @@
     "preset": "Preset",
     "hostScope": "Host",
     "presetScope": "Preset",
-    "bundle": "Bundle",
-    "disabled": "Includes disabled declarations",
     "details": "Show evidence",
     "collapse": "Hide evidence",
     "toolHeading": "Agent tools",
@@ -68,12 +64,17 @@
     "coverage": "Evidence",
     "direct": "Direct registration or operation",
     "noConfig": "Read-only audit; does not change configuration",
-    "available": "Capabilities reflect code and resources, regardless of enablement",
+    "available": "Active preset and global modules. Capabilities are inferred from static analysis.",
     "exportLabel": "Export",
     "moduleSummary": "{total} modules, {analyzed} analyzed.",
     "revealPlugin": "Reveal the plugin directory in the file manager",
     "revealingPlugin": "Opening the file manager…",
     "revealUnavailable": "This DSH host cannot open a file manager",
-    "revealFailed": "Could not reveal the plugin directory"
+    "revealFailed": "Could not reveal the plugin directory",
+    "sessionPlugins": "Current session",
+    "sessionPreset": "Current preset · {preset}",
+    "sessionMismatch": "Session changed. Reopen the classifier.",
+    "presetTip": "Plugins loaded by this session’s preset",
+    "globalTip": "Active plugins shared across sessions"
   }
 }

@@ -1,12 +1,10 @@
 {
   "meta": {
     "title": "插件分类",
-    "description": "静态检查已安装插件的全部潜在能力：工具、上下文、Skill 和 UI 插槽，包含停用条目。"
+    "description": "在会话的插件分类页签查看已启用的插件，按工具、上下文、Skill 和 UI 能力分类。"
   },
   "ui": {
     "title": "插件分类",
-    "tabTitle": "按类型区分",
-    "subtitle": "看清插件可能做什么，包括当前未启用的能力。",
     "summary": "静态能力清单",
     "policy": "仅检查已安装文件，不执行受审计插件；结果包含停用分支。",
     "search": "搜索名称、工具、Skill 或 slot",
@@ -21,8 +19,8 @@
     "officialTip": "这个插件由官方提供",
     "thirdTip": "这个插件由第三方提供",
     "contextTip": "该插件会修改 Agent 运行的上下文",
-    "toolTip": "该插件为 Agent 提供tool",
-    "skillTip": "该插件为 Agent 提供tool",
+    "toolTip": "该插件为 Agent 提供工具",
+    "skillTip": "该插件为 Agent 提供 Skill 或 Skill 目录",
     "uiTip": "该插件调整了用户界面",
     "clientTip": "该插件会在你的浏览器运行自定义内容",
     "refresh": "重新扫描",
@@ -42,8 +40,6 @@
     "preset": "预设",
     "hostScope": "Host",
     "presetScope": "Preset",
-    "bundle": "扩展包",
-    "disabled": "含停用声明",
     "details": "查看证据",
     "collapse": "收起证据",
     "toolHeading": "Agent 工具",
@@ -68,12 +64,17 @@
     "coverage": "来源证据",
     "direct": "直接注册/操作",
     "noConfig": "仅审计，不修改启停或配置",
-    "available": "能力来自代码和资源，不以当前启用状态过滤",
+    "available": "当前会话预设和全局已启用的模块，按代码静态分析潜在能力。",
     "exportLabel": "导出",
     "moduleSummary": "{total} 个模块，已分析 {analyzed} 个。",
     "revealPlugin": "在文件管理器中显示插件目录",
     "revealingPlugin": "正在打开文件管理器…",
     "revealUnavailable": "当前 DSH 宿主无法打开文件管理器",
-    "revealFailed": "无法打开插件目录"
+    "revealFailed": "无法打开插件目录",
+    "sessionPlugins": "当前会话",
+    "sessionPreset": "当前预设 · {preset}",
+    "sessionMismatch": "会话已切换，请重新打开插件分类。",
+    "presetTip": "仅查看当前会话预设加载的插件",
+    "globalTip": "查看所有会话共享的运行中插件"
   }
 }

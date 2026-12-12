@@ -5,27 +5,34 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
-import type { ServerResponse } from 'node:http';
+import { z } from 'zod';
 import type { Catalog, HostContext, PluginRecord, Snapshot } from './types.js';
 import type { ScanReport } from './scanner.js';
-import { errorMessage } from './types.js';
+import { errorMessage, pluginIdSchema, sessionIdSchema } from './types.js';
 
 export const name = 'plutocrown-plugin-classifier';
-export const inject = ['webServer', 'connection', 'pluginPackages'];
+export const inject = [
+  'agents',
+  'connection',
+  'loader',
+  'pluginPackages',
+  'sessionController',
+];
 
-const PREFIX = '/plugin-classifier';
-function json(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
+const querySchema = z.object({
+  id: z.undefined().optional(),
+  sessionId: sessionIdSchema,
+  refresh: z.enum(['0', '1']).optional(),
+});
+const scanQuerySchema = querySchema.extend({ id: pluginIdSchema });
+function json(status: number, body: unknown) {
+  return Response.json(body, {
+    status,
+    headers: { 'cache-control': 'no-store' },
   });
-  res.end(JSON.stringify(body));
 }
 
 export function apply(ctx: HostContext) {
-  let snapshot: Catalog | undefined;
-  let catalogPending: Promise<Catalog> | undefined;
   const profile = ctx.get('profileContext');
   const cache = new AuditCache({
     directory: path.join(
@@ -55,21 +62,6 @@ export function apply(ctx: HostContext) {
   }[] = [];
   let disposed = false;
   let generation = 0;
-  const getCatalog = async (refresh = false) => {
-    if (refresh) {
-      generation++;
-      snapshot = undefined;
-      await cache.clear();
-    }
-    if (snapshot) return snapshot;
-    if (!catalogPending)
-      catalogPending = buildCatalog(ctx)
-        .then((result) => (snapshot = result))
-        .finally(() => {
-          catalogPending = undefined;
-        });
-    return catalogPending;
-  };
   const pump = () => {
     while (!disposed && running < 2 && queue.length) {
       const { run, resolve, reject } = queue.shift()!;
@@ -107,8 +99,7 @@ export function apply(ctx: HostContext) {
       );
     return inflight.get(scanKey)!;
   };
-  const cachedSnapshot = async (refresh: boolean): Promise<Snapshot> => {
-    const catalog = await getCatalog(refresh);
+  const cachedSnapshot = async (catalog: Catalog): Promise<Snapshot> => {
     const reports: Record<string, ScanReport> = {};
     let index = 0;
     const restore = async () => {
@@ -129,61 +120,56 @@ export function apply(ctx: HostContext) {
       },
     };
   };
-  ctx.on('internal/plugin', () => {
-    snapshot = undefined;
-  });
-  ctx.effect(() => {
-    const stop = ctx.webServer.register({
-      kind: 'prefix',
-      path: PREFIX,
-      handler: async (req, res) => {
-        if (ctx.connection.requestRejection(req) !== undefined) {
-          json(res, 403, { error: '需要已认证的 DSH 页面。' });
-          return;
-        }
-        if (req.method !== 'GET') {
-          json(res, 405, { error: '只支持只读 GET 请求。' });
-          return;
-        }
-        const url = new URL(req.url ?? '/', 'http://dsh.internal');
-        try {
-          if (url.pathname === `${PREFIX}/snapshot`) {
-            json(
-              res,
-              200,
-              await cachedSnapshot(url.searchParams.get('refresh') === '1'),
-            );
-          } else if (url.pathname === `${PREFIX}/catalog`) {
-            json(
-              res,
-              200,
-              await getCatalog(url.searchParams.get('refresh') === '1'),
-            );
-          } else if (url.pathname === `${PREFIX}/scan`) {
-            const catalog = await getCatalog();
-            const item = catalog.plugins.find(
-              (x) => x.id === url.searchParams.get('id'),
-            );
-            if (!item) {
-              json(res, 404, { error: '清单中没有此插件。请刷新清单。' });
-              return;
+  for (const route of ['catalog', 'snapshot', 'scan']) {
+    ctx.effect(() =>
+      ctx.connection.fetch.register({
+        path: '/api/plutocrown-plugin-classifier/' + route,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        async fetch(request) {
+          const schema = route === 'scan' ? scanQuerySchema : querySchema;
+          const query = schema.safeParse(
+            Object.fromEntries(new URL(request.url).searchParams),
+          );
+          if (!query.success)
+            return json(400, { error: '无效的会话或插件参数。' });
+          const { sessionId, refresh, id } = query.data;
+          try {
+            // Live subagents belong to their parent and cannot be resumed as ordinary sessions.
+            const agent =
+              ctx.agents.get(sessionId) ??
+              (await ctx.sessionController.resolveAgent(sessionId)).agent;
+            // An undefined context would inspect every session's retained compositions.
+            if (!agent?.ctx || agent.session.id !== sessionId)
+              return json(404, { error: '会话不存在或不可访问。' });
+            const catalog = buildCatalog(ctx, sessionId, agent.ctx, id);
+            if (id) {
+              const item = catalog.plugins[0];
+              if (!item)
+                return json(404, {
+                  error: '当前会话未启用此插件。请刷新清单。',
+                });
+              return json(200, { id, ...(await scan(item)) });
             }
-            json(res, 200, { id: item.id, ...(await scan(item)) });
-          } else json(res, 404, { error: '未知审计接口。' });
-        } catch (error) {
-          ctx.logger?.warn?.('Plugin audit failed: %s', errorMessage(error));
-          if (!res.writableEnded)
-            json(res, 500, {
-              error: String(errorMessage(error)).slice(0, 500),
-            });
-        }
-      },
-    });
-    return () => {
-      disposed = true;
-      stop();
-      for (const pending of queue.splice(0))
-        pending.reject(new Error('审计插件已卸载。'));
-    };
-  }, 'plugin-classifier: authenticated read-only routes');
+            if (refresh === '1') {
+              generation++;
+              await cache.clear();
+            }
+            return json(
+              200,
+              route === 'snapshot' ? await cachedSnapshot(catalog) : catalog,
+            );
+          } catch (error) {
+            ctx.logger?.warn?.('Plugin audit failed: %s', errorMessage(error));
+            return json(500, { error: errorMessage(error).slice(0, 500) });
+          }
+        },
+      }),
+    );
+  }
+  ctx.effect(() => () => {
+    disposed = true;
+    for (const pending of queue.splice(0))
+      pending.reject(new Error('审计插件已卸载。'));
+  });
 }

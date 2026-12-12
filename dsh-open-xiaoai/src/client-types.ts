@@ -9,7 +9,7 @@ export interface ClientContext {
     bind(namespace: string): (key: string) => string;
   };
   slots: {
-    inject(slot: string, setup: () => () => void): unknown;
+    inject(slot: string, setup: () => () => void): () => void;
     register<P extends object>(
       options: {
         name: string;

@@ -1,21 +1,44 @@
 import type * as React from 'react';
 import type { EvidenceBase } from './scanner.js';
 
-// React 18 forwards these native HTML attributes but its pinned types predate them.
+// DSH renders with React 19. The workspace's pinned React 18 types lack these props.
 declare module 'react' {
   interface HTMLAttributes<T> {
     popover?: 'auto' | 'manual' | 'hint';
-    inert?: '';
+    inert?: boolean;
   }
   interface ButtonHTMLAttributes<T> {
-    popovertarget?: string;
-    popovertargetaction?: 'show' | 'hide' | 'toggle';
+    popoverTarget?: string;
+    popoverTargetAction?: 'show' | 'hide' | 'toggle';
   }
 }
 
 export type CapabilityKey =
-  'third' | 'context' | 'tool' | 'skill' | 'ui' | 'client';
-export type FilterKey = 'all' | 'official' | CapabilityKey;
+  | 'third'
+  | 'context'
+  | 'tool'
+  | 'skill'
+  | 'ui'
+  | 'client';
+export type FilterKey =
+  | 'all'
+  | 'preset'
+  | 'global'
+  | 'official'
+  | CapabilityKey;
+export interface ViewProps {
+  t: Translator;
+  revealDirectory: RevealDirectory;
+  sessionId: string;
+  useSessions<T>(
+    select: (state: {
+      byId: Record<
+        string,
+        { projectionValues?: { agentPreset?: string } } | undefined
+      >;
+    }) => T,
+  ): T;
+}
 export interface IconProps {
   size?: number;
 }
@@ -24,7 +47,8 @@ export type Translator = (
   values?: Record<string, string | number>,
 ) => string;
 export type RevealDirectory = (directory: string) => Promise<unknown>;
-export interface TooltipProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+export interface TooltipProps
+  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   text: string;
   children?: React.ReactNode;
   [attribute: `data-${string}`]: string | boolean | undefined;
@@ -64,17 +88,23 @@ export interface ClientContext {
     ): () => void;
     bind(namespace: string): Translator;
   };
+  remoteAccess: {
+    whenAccess(
+      action: 'pluginInventory/list',
+      setup: () => () => void,
+    ): () => void;
+  };
   slots: {
-    inject(slot: string, setup: () => () => void): unknown;
+    inject(slot: string, setup: () => () => void): () => void;
     register<P extends object>(
       options: SlotRegistration,
       component: React.ComponentType<P>,
     ): () => void;
   };
   remote: {
-    session: {
-      canOpenWorkspacePath(): Promise<RemoteResult<boolean>>;
-      openWorkspacePath(options: {
+    desktopFiles: {
+      canOpen(): Promise<RemoteResult<boolean>>;
+      open(options: {
         path: string;
         action: 'reveal';
       }): Promise<RemoteResult<unknown>>;

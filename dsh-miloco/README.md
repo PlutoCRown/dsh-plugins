@@ -13,7 +13,7 @@
 要求 DSH `>=0.2.2-rc.1`，不是锁定某个 RC；Node 需同时满足 DSH 与本包的 `>=22.13` 要求。下载已构建的 `.tgz` 后执行：
 
 ```sh
-dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-miloco-0.3.0.tgz
+dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-miloco-0.3.1.tgz
 ```
 
 发布包可独立安装，无需 Bun、TypeScript 或本仓库。重新加载 DSH Web 并刷新页面后，在设置中打开 **Miloco 米家**。安装插件本身不下载服务端；托管安装在用户点击按钮后执行，需要 Git、uv 和 pnpm ≥12.7。
@@ -41,7 +41,7 @@ bun run pack
 bun run verify:package
 ```
 
-生成 `artifacts/plutocrown-dsh-miloco-0.3.0.tgz`。可以通过 `dsh plugin --profile web add file:/绝对路径/包.tgz` 安装。包名已为公开发布准备，但仓库操作不会自动发布到 npm。
+生成 `artifacts/plutocrown-dsh-miloco-0.3.1.tgz`。可以通过 `dsh plugin --profile web add file:/绝对路径/包.tgz` 安装。包名已为公开发布准备，但仓库操作不会自动发布到 npm。
 
 ## 完整官方服务端
 

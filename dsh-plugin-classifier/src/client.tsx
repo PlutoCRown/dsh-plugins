@@ -8,10 +8,18 @@ import {
   IconDownloadOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import * as React from 'react';
-import type { Catalog, PluginRecord, Snapshot } from './types.js';
+import { z } from 'zod';
+import {
+  snapshotSchema,
+  reportSchema,
+  errorMessage,
+  type Catalog,
+  type PluginRecord,
+} from './types.js';
 import type { ScanReport } from './scanner.js';
 import type {
   ClientContext,
+  ViewProps,
   CapabilityKey,
   FilterKey,
   EvidenceRow,
@@ -19,8 +27,6 @@ import type {
   RevealDirectory,
   TooltipProps,
 } from './client-types.js';
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 const CAPABILITY_KEYS = [
   'third',
   'context',
@@ -29,9 +35,15 @@ const CAPABILITY_KEYS = [
   'ui',
   'client',
 ] as const;
-const FILTER_KEYS = ['all', 'official', ...CAPABILITY_KEYS] as const;
+const FILTER_KEYS = [
+  'all',
+  'preset',
+  'global',
+  'official',
+  ...CAPABILITY_KEYS,
+] as const;
 const NS = 'plutocrown.pluginClassifier';
-const TAB = 'plutocrown-plugin-classifier';
+const SLOT_ID = 'plutocrown-plugin-classifier';
 
 const dynamicTools = (r: ScanReport | undefined) =>
   (r?.unresolved ?? []).filter((x) =>
@@ -48,6 +60,8 @@ function matchesFilter(
   filter: FilterKey,
 ): boolean {
   if (filter === 'all') return true;
+  if (filter === 'preset' || filter === 'global')
+    return p.occurrences.some((o) => o.scope === filter);
   if (filter === 'official') return !p.thirdParty;
   return capabilities(p, report)[filter];
 }
@@ -140,6 +154,27 @@ function Tooltip({
       };
       window.addEventListener('scroll', dismiss, true);
       window.addEventListener('resize', hide);
+      // A top-layer popover cannot chain wheel events to the panel beneath it.
+      // Leave long hints to their own native scroller.
+      const scrollPanel = (event: WheelEvent) => {
+        if (
+          event.ctrlKey ||
+          !event.deltaY ||
+          element.scrollHeight > element.clientHeight
+        )
+          return;
+        const panel = element.closest('.fpa-scroll');
+        if (!panel) return;
+        const unit =
+          event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? panel.clientHeight
+            : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+              ? parseFloat(getComputedStyle(element).lineHeight)
+              : 1;
+        event.preventDefault();
+        panel.scrollTop += event.deltaY * unit;
+      };
+      element.addEventListener('wheel', scrollPanel, { passive: false });
       const closed = (event: Event) => {
         if ((event as ToggleEvent).newState === 'closed') {
           cleanup.current?.();
@@ -150,6 +185,7 @@ function Tooltip({
       cleanup.current = () => {
         window.removeEventListener('scroll', dismiss, true);
         window.removeEventListener('resize', hide);
+        element.removeEventListener('wheel', scrollPanel);
         element.removeEventListener('toggle', closed);
       };
     }
@@ -178,8 +214,8 @@ function Tooltip({
         ref={trigger}
         type="button"
         className={className}
-        popovertarget={id}
-        popovertargetaction="show"
+        popoverTarget={id}
+        popoverTargetAction="show"
         aria-describedby={id}
         onPointerEnter={(event: React.PointerEvent<HTMLButtonElement>) => {
           if (event.pointerType !== 'touch') {
@@ -230,26 +266,27 @@ function Tooltip({
     </React.Fragment>
   );
 }
-async function api<T>(route: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(
-    new URL(`plugin-classifier/${route}`, document.baseURI),
-    {
-      credentials: 'same-origin',
-      signal,
-    },
+const apiError = z.object({ error: z.string() });
+async function api<T>(
+  route: string,
+  sessionId: string,
+  schema: z.ZodType<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  const url = new URL(
+    `api/plutocrown-plugin-classifier/${route}`,
+    document.baseURI,
   );
+  url.searchParams.set('sessionId', sessionId);
+  const response = await fetch(url, { credentials: 'same-origin', signal });
   const result: unknown = await response.json();
   if (!response.ok) {
-    const detail =
-      result &&
-      typeof result === 'object' &&
-      'error' in result &&
-      typeof result.error === 'string'
-        ? result.error
-        : `HTTP ${response.status}`;
-    throw new Error(detail);
+    const detail = apiError.safeParse(result);
+    throw new Error(
+      detail.success ? detail.data.error : `HTTP ${response.status}`,
+    );
   }
-  return result as T;
+  return schema.parse(result);
 }
 const fieldName = (row: EvidenceRow) =>
   row.name ??
@@ -452,11 +489,7 @@ function PluginCard({
   const scopes = [
     ...new Set(
       p.occurrences.map((o) =>
-        o.scope === 'global'
-          ? t('global')
-          : o.scope.startsWith('bundle')
-            ? t('bundle')
-            : `${t('preset')} ${o.preset ?? ''}`,
+        o.scope === 'global' ? t('global') : `${t('preset')} ${o.preset}`,
       ),
     ),
   ];
@@ -482,12 +515,7 @@ function PluginCard({
     <article className="fpa-card" data-open={expanded} data-ready={hasDetails}>
       <div className="fpa-card-body" onClick={toggleCard}>
         <div className="fpa-card-meta">
-          <span className="fpa-scope">
-            {scopes.join(' · ')}
-            {p.occurrences.some((x) => x.enabled === false)
-              ? ` · ${t('disabled')}`
-              : ''}
-          </span>
+          <span className="fpa-scope">{scopes.join(' · ')}</span>
           <Tooltip
             className="fpa-version fpa-version-action"
             text={t(revealing ? 'revealingPlugin' : 'revealPlugin')}
@@ -551,7 +579,7 @@ function PluginCard({
           className="fpa-detail-wrap"
           data-open={expanded}
           aria-hidden={!expanded}
-          inert={expanded ? undefined : ''}
+          inert={!expanded}
         >
           <div className="fpa-detail-clip">
             {(expanded || hasOpened) && (
@@ -588,26 +616,19 @@ function PluginCard({
     </article>
   );
 }
-let sharedView: {
-  catalog: Catalog | null;
-  reports: Record<string, ScanReport>;
-} = { catalog: null, reports: {} };
 function Panel({
   t,
   revealDirectory,
-}: {
-  t: Translator;
-  revealDirectory: RevealDirectory;
-}) {
-  const [catalog, setCatalog] = React.useState(sharedView.catalog);
-  const [reports, setReports] = React.useState(sharedView.reports);
+  sessionId,
+}: Pick<ViewProps, 't' | 'revealDirectory' | 'sessionId'>) {
+  const [catalog, setCatalog] = React.useState<Catalog | null>(null);
+  const [reports, setReports] = React.useState<Record<string, ScanReport>>({});
   const [error, setError] = React.useState('');
   const [query, setQuery] = React.useState('');
   const [filter, setFilter] = React.useState<FilterKey>('all');
   const [expanded, setExpanded] = React.useState<string | null>(null);
-  const [busy, setBusy] = React.useState(false);
+  const [busy, setBusy] = React.useState(true);
   const controller = React.useRef<AbortController | null>(null);
-  const reportsRef = React.useRef(sharedView.reports);
   const generation = React.useRef(0);
   const run = React.useCallback(
     async (refresh = false) => {
@@ -615,20 +636,24 @@ function Panel({
       const current = ++generation.current;
       const abort = new AbortController();
       controller.current = abort;
-      setBusy(refresh || !sharedView.catalog);
+      setBusy(true);
+      setCatalog(null);
+      setReports({});
+      setExpanded(null);
       setError('');
       try {
-        const saved = await api<Snapshot>(
+        const saved = await api(
           `snapshot${refresh ? '?refresh=1' : ''}`,
+          sessionId,
+          snapshotSchema,
           abort.signal,
         );
         const next = saved.catalog;
-        if (current !== generation.current) return;
+        if (current !== generation.current || abort.signal.aborted) return;
+        if (next.sessionId !== sessionId) throw new Error(t('sessionMismatch'));
         setCatalog(next);
-        reportsRef.current = saved.reports;
         setReports(saved.reports);
-        sharedView = { catalog: next, reports: saved.reports };
-        const pending = next.plugins.filter((p) => !reportsRef.current[p.id]);
+        const pending = next.plugins.filter((p) => !saved.reports[p.id]);
         setBusy(pending.length > 0);
         let index = 0;
         const worker = async () => {
@@ -636,8 +661,10 @@ function Panel({
             const p = pending[index++];
             let report: ScanReport;
             try {
-              report = await api<ScanReport>(
+              report = await api(
                 `scan?id=${encodeURIComponent(p.id)}`,
+                sessionId,
+                reportSchema,
                 abort.signal,
               );
             } catch (e) {
@@ -645,9 +672,7 @@ function Panel({
               report = failedReport(e);
             }
             if (current !== generation.current || abort.signal.aborted) return;
-            reportsRef.current = { ...reportsRef.current, [p.id]: report };
-            sharedView = { catalog: next, reports: reportsRef.current };
-            setReports(reportsRef.current);
+            setReports((previous) => ({ ...previous, [p.id]: report }));
           }
         };
         await Promise.all([worker(), worker()]);
@@ -658,7 +683,7 @@ function Panel({
         if (current === generation.current) setBusy(false);
       }
     },
-    [catalog],
+    [sessionId, t],
   );
   React.useEffect(() => {
     run();
@@ -666,7 +691,7 @@ function Panel({
       generation.current++;
       controller.current?.abort();
     };
-  }, []);
+  }, [run]);
   const plugins = catalog?.plugins ?? [];
   const count = Object.keys(reports).length;
   const counts = Object.fromEntries(
@@ -719,7 +744,16 @@ function Panel({
   return (
     <div className="fpa" data-plugin-classifier={true}>
       <div className="fpa-head">
-        <h2>{t('title')}</h2>
+        <div>
+          <strong>
+            {catalog?.preset
+              ? t('sessionPreset', { preset: catalog.preset })
+              : t('sessionPlugins')}
+          </strong>
+          <p className="fpa-sub">
+            {t('moduleSummary', { total: plugins.length, analyzed: count })}
+          </p>
+        </div>
         <div className="fpa-actions">
           <Tooltip
             className="fpa-btn fpa-icon-btn"
@@ -743,9 +777,6 @@ function Panel({
             <span>{t('exportLabel')}</span>
           </Tooltip>
         </div>
-        <p className="fpa-sub">
-          {t('moduleSummary', { total: plugins.length, analyzed: count })}
-        </p>
       </div>
       <input
         className="fpa-search"
@@ -818,26 +849,64 @@ function Panel({
   );
 }
 
-export const inject = ['slots', 'locale', 'remote', 'remote.session'];
+function ClassifierView({
+  sessionId,
+  useSessions,
+  t,
+  revealDirectory,
+}: ViewProps) {
+  const preset = useSessions(
+    (state) => state.byId[sessionId]?.projectionValues?.agentPreset,
+  );
+  if (!sessionId) return null;
+  return (
+    <div
+      className="fpa-view"
+      role="region"
+      aria-label={t('title')}
+      data-conversation-composer-overlay=""
+    >
+      <div className="fpa-scroll">
+        <Panel
+          key={JSON.stringify([sessionId, preset])}
+          sessionId={sessionId}
+          t={t}
+          revealDirectory={revealDirectory}
+        />
+      </div>
+    </div>
+  );
+}
+
+export const inject = [
+  'slots',
+  'locale',
+  'remote',
+  'remoteAccess',
+  'remote.desktopFiles',
+];
 
 export function apply(ctx: ClientContext) {
-  ctx.effect(() => ctx.locale.register(NS, {
-    zh: zh.ui,
-    en: en.ui satisfies Record<keyof typeof zh.ui, string>,
-  }), 'plugin-classifier: locale');
+  ctx.effect(
+    () =>
+      ctx.locale.register(NS, {
+        zh: zh.ui,
+        en: en.ui satisfies Record<keyof typeof zh.ui, string>,
+      }),
+    'plugin-classifier: locale',
+  );
   const t = ctx.locale.bind(NS);
   let availability:
-    | ReturnType<ClientContext['remote']['session']['canOpenWorkspacePath']>
-    | undefined;
+    ReturnType<ClientContext['remote']['desktopFiles']['canOpen']> | undefined;
   ctx.on('connection/reset', () => {
     availability = undefined;
   });
   const revealDirectory: RevealDirectory = async (directory) => {
-    availability ??= ctx.remote.session.canOpenWorkspacePath();
+    availability ??= ctx.remote.desktopFiles.canOpen();
     const available = await availability;
     if (!available.ok || !available.value)
       throw new Error(t('revealUnavailable'));
-    const result = await ctx.remote.session.openWorkspacePath({
+    const result = await ctx.remote.desktopFiles.open({
       path: directory,
       action: 'reveal',
     });
@@ -850,17 +919,19 @@ export function apply(ctx: ClientContext) {
     document.head.appendChild(style);
     return () => style.remove();
   }, 'plugin-classifier: scoped styles');
-  ctx.slots.inject('settings.plugins.tab', () =>
-    ctx.slots.register(
-      {
-        name: 'settings.plugins.tab',
-        id: TAB,
-        order: 15,
-        label: () => t('tabTitle'),
-        locale: NS,
-        inject: () => ({ revealDirectory }),
-      },
-      Panel,
+  ctx.remoteAccess.whenAccess('pluginInventory/list', () =>
+    ctx.slots.inject('conversation.view', () =>
+      ctx.slots.register(
+        {
+          name: 'conversation.view',
+          id: SLOT_ID,
+          order: 25,
+          label: () => t('title'),
+          locale: NS,
+          inject: () => ({ revealDirectory }),
+        },
+        ClassifierView,
+      ),
     ),
   );
 }

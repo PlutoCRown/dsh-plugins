@@ -1,3 +1,23 @@
+/* DSH constrains overlay views and publishes the composer's live height. */
+.fpa-view {
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding-bottom: calc(var(--dsh-composer-height, 152px) + 8px);
+}
+.fpa-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+  scrollbar-gutter: stable;
+  padding: 20px clamp(16px, 3vw, 28px) 0;
+}
 .fpa {
   color: var(--dsw-alias-label-primary);
   font: inherit;
@@ -17,17 +37,10 @@
   gap: 8px 16px;
   margin-bottom: 20px;
 }
-.fpa h2 {
-  font-size: 24px;
-  line-height: 1.35;
-  margin: 0;
-  font-weight: 600;
-}
 .fpa p {
   margin: 0;
 }
 .fpa-sub {
-  grid-column: 1/-1;
   color: var(--dsw-alias-label-secondary);
   font-size: 14px;
   line-height: 1.6;
@@ -483,19 +496,10 @@
   .fpa-actions {
     justify-content: flex-start;
   }
-  .fpa-sub {
-    grid-row: 2;
-  }
-  .fpa-actions {
-    grid-row: 3;
-  }
 }
 @media (max-width: 600px) {
   .fpa-head {
     gap: 10px;
-  }
-  .fpa h2 {
-    font-size: 21px;
   }
   .fpa-btn {
     padding: 5px 9px;

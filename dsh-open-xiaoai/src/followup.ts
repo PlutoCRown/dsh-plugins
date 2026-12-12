@@ -1,0 +1,202 @@
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { z } from 'zod';
+import type { Agent, Settings } from './types.js';
+import type { Transport } from './transport.js';
+
+const result = z.object({ text: z.string().trim().min(1).max(4000) });
+
+export function recognizer(
+  home: string,
+  text: (value: string) => void,
+  fail: () => void,
+  done: () => void,
+) {
+  const worker = spawn(
+    join(home, '.venv/bin/python'),
+    ['-u', join(home, 'followup.py')],
+    {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      env: {
+        ...process.env,
+        HF_HUB_OFFLINE: '1',
+        PYTHONDONTWRITEBYTECODE: '1',
+      },
+    },
+  );
+  worker.on('error', fail);
+  worker.stdin.on('error', fail);
+  worker.on('close', (code) => (code === 0 ? done() : fail()));
+  createInterface({ input: worker.stdout }).on('line', (line) => {
+    try {
+      text(result.parse(JSON.parse(line)).text);
+    } catch {
+      fail();
+    }
+  });
+  return {
+    send(data: Buffer) {
+      // Bound the queue while the local model loads. Zero length marks playback.
+      if (worker.stdin.writableLength > 640000) return fail();
+      const size = Buffer.alloc(4);
+      size.writeUInt32LE(data.length);
+      worker.stdin.write(size);
+      if (data.length) worker.stdin.write(data);
+    },
+    end() {
+      worker.stdin.end();
+    },
+    stop() {
+      worker.kill('SIGKILL');
+    },
+  };
+}
+
+interface Window {
+  agent: Agent;
+  cancel: AbortController;
+  capture: AbortController;
+  worker: ReturnType<typeof recognizer>;
+  idle?: ReturnType<typeof setTimeout>;
+  drain?: ReturnType<typeof setTimeout>;
+  listening: boolean;
+}
+
+export class FollowUp {
+  onWaiting?: (active: boolean) => void;
+  private current?: Window;
+  private error = false;
+  private playing = false;
+  private resumeAt = 0;
+
+  constructor(
+    private device: Pick<Transport, 'capture' | 'speakerSignal'>,
+    private home: string,
+    private settings: () => Settings,
+    private deliver: (
+      agent: Agent,
+      text: string,
+      signal: AbortSignal,
+    ) => Promise<void>,
+    private create = recognizer,
+    private waitMs = 5000,
+  ) {}
+  get state() {
+    const w = this.current;
+    if (!w || w.capture.signal.aborted) return this.error ? 'error' : 'off';
+    if (this.playing) return 'playing';
+    return w.idle ? 'waiting' : w.listening ? 'listening' : 'off';
+  }
+  get owner() {
+    return this.current?.agent;
+  }
+  private allowed(agent: Agent) {
+    const s = this.settings();
+    return (
+      s.continuous &&
+      s.enabled &&
+      s.takeover &&
+      s.targetSession === agent.session.id
+    );
+  }
+  // Called only on a real user message claimed by the selected agent.
+  turn(agent: Agent, voice: boolean) {
+    if (!voice || !this.allowed(agent)) {
+      if (this.owner === agent) this.stop();
+      return;
+    }
+    const existing = this.current;
+    if (existing?.agent === agent && !existing.capture.signal.aborted) {
+      clearTimeout(existing.idle);
+      existing.idle = undefined;
+      return;
+    }
+    this.stop();
+    const cancel = new AbortController(),
+      capture = new AbortController();
+    let peer: AbortSignal;
+    try {
+      peer = this.device.speakerSignal;
+    } catch {
+      return;
+    }
+    if (peer.aborted) return;
+    const fail = () => {
+      if (this.current?.cancel !== cancel) return;
+      this.stop();
+      this.error = true;
+    };
+    const deliveries = new Set<Promise<void>>();
+    const worker = this.create(
+      this.home,
+      (value) => {
+        if (this.current?.cancel !== cancel || !this.allowed(agent)) return;
+        const delivery = this.deliver(agent, value, cancel.signal).catch(fail);
+        deliveries.add(delivery);
+        void delivery.finally(() => deliveries.delete(delivery));
+      },
+      fail,
+      () => {
+        if (this.current?.cancel !== cancel) return;
+        if (!capture.signal.aborted) return fail();
+        // At EOF the last phrase can still be claiming its DSH inbox slot.
+        void Promise.all(deliveries).then(() => {
+          if (this.current?.cancel === cancel) this.stop();
+        });
+      },
+    );
+    const w: Window = { agent, cancel, capture, worker, listening: false };
+    this.current = w;
+    capture.signal.addEventListener('abort', () => this.onWaiting?.(false), {
+      once: true,
+    });
+    peer.addEventListener('abort', () => this.stop(), {
+      once: true,
+      signal: cancel.signal,
+    });
+    void this.device
+      .capture(capture.signal, (data) => {
+        if (
+          capture.signal.aborted ||
+          this.playing ||
+          Date.now() < this.resumeAt
+        )
+          return;
+        if (!w.listening && w.idle) this.onWaiting?.(true);
+        w.listening = true;
+        worker.send(data);
+      })
+      .catch(fail);
+  }
+  idle(agent: Agent) {
+    const w = this.current;
+    if (w?.agent !== agent || w.idle || w.capture.signal.aborted) return;
+    if (w.listening) this.onWaiting?.(true);
+    w.idle = setTimeout(() => {
+      if (this.current !== w) return;
+      // Stop the microphone at the deadline. Finish decoding already received audio only.
+      w.capture.abort();
+      w.worker.end();
+      w.drain = setTimeout(() => this.stop(), 4000);
+    }, this.waitMs);
+  }
+  playback(active: boolean) {
+    this.playing = active;
+    if (!active) this.resumeAt = Date.now() + 250;
+    const w = this.current;
+    if (active && w && !w.capture.signal.aborted)
+      w.worker.send(Buffer.alloc(0));
+  }
+  stop() {
+    const w = this.current;
+    this.current = undefined;
+    this.error = false;
+    if (!w) return;
+    clearTimeout(w.idle);
+    clearTimeout(w.drain);
+    w.capture.abort();
+    w.cancel.abort();
+    w.worker.stop();
+  }
+}

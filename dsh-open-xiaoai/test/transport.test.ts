@@ -1,3 +1,9 @@
+import { rejects } from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
 import { afterEach, expect, test } from 'bun:test';
 import { createServer } from 'node:net';
 import { WebSocket } from 'ws';
@@ -23,12 +29,18 @@ async function until(check: () => boolean): Promise<void> {
   }
   throw new Error('Mock speaker did not progress');
 }
-async function fixture() {
+async function fixture(
+  runTts?: (script: string) => { exit_code: number; stdout: string },
+) {
   const events: unknown[] = [];
-  const transport = new Transport(async (event, connection) => {
-    await connection.interrupt();
-    events.push(event);
-  }, 100);
+  const wake = { installed: true, mounted: false, flips: 0 };
+  const transport = new Transport(
+    async (event, connection) => {
+      await connection.interrupt();
+      events.push(event);
+    },
+    runTts ? 3000 : 100,
+  );
   cleanup.push(() => transport.stop());
   const settings = {
     ...defaults(),
@@ -40,26 +52,71 @@ async function fixture() {
   };
   await transport.configure(settings);
   const url = transport.connectionUrl(settings);
-  const calls: string[] = [];
+  const calls: string[] = [],
+    frames: Buffer[] = [];
   async function speaker(reply = true) {
     const ws = new WebSocket(url);
     cleanup.push(() => ws.terminate());
-    ws.on('message', (raw) => {
-      const request = JSON.parse(raw.toString()).Request;
+    ws.on('message', (raw, binary) => {
+      const dataIn: unknown = JSON.parse(raw.toString());
+      if (binary) {
+        const frame = z
+          .object({
+            id: z.uuid(),
+            tag: z.literal('play'),
+            bytes: z.array(z.int().min(0).max(255)),
+          })
+          .parse(dataIn);
+        frames.push(Buffer.from(frame.bytes));
+        return;
+      }
+      const { Request: request } = z
+        .object({
+          Request: z.object({
+            id: z.string(),
+            command: z.string(),
+            payload: z.unknown().optional(),
+          }),
+        })
+        .parse(dataIn);
       calls.push(
-        request.command === 'run_shell' ? request.payload : request.command,
+        request.command === 'run_shell'
+          ? z.string().parse(request.payload)
+          : request.command,
       );
       if (!reply) return;
+      if (
+        request.command === 'run_shell' &&
+        (request.payload === COMMANDS.wake_on ||
+          request.payload === COMMANDS.wake_off)
+      ) {
+        if (wake.installed) {
+          wake.mounted = request.payload === COMMANDS.wake_on;
+          wake.flips++;
+        }
+        const data = {
+          exit_code: wake.installed ? 0 : 1,
+          stdout: wake.mounted ? 'active\n' : 'original\n',
+        };
+        ws.send(
+          JSON.stringify({ Response: { id: request.id, code: 0, data } }),
+        );
+        return;
+      }
       const data =
         request.command === 'get_version'
           ? 'mock-client'
-          : {
-              exit_code: 0,
-              stdout:
-                request.payload === COMMANDS.refresh
-                  ? 'model=LX06\nrom=fixture\nmic=on\n'
-                  : '',
-            };
+          : runTts &&
+              request.command === 'run_shell' &&
+              request.payload !== COMMANDS.refresh
+            ? runTts(z.string().parse(request.payload))
+            : {
+                exit_code: 0,
+                stdout:
+                  request.payload === COMMANDS.refresh
+                    ? 'model=LX06\nrom=fixture\nmic=on\n'
+                    : '',
+              };
       ws.send(JSON.stringify({ Response: { id: request.id, code: 0, data } }));
     });
     await new Promise<void>((resolve, reject) => {
@@ -69,7 +126,7 @@ async function fixture() {
     if (reply) await until(() => transport.status.ready);
     return ws;
   }
-  return { transport, settings, url, speaker, events, calls };
+  return { transport, settings, url, speaker, events, calls, frames, wake };
 }
 test('speaker authentication rejects a wrong token and browser Origin; final text uses only fixed RPC commands', async () => {
   const f = await fixture();
@@ -157,4 +214,119 @@ test('a timeout leaves no ready peer or accepted text and a conflicting port fai
   await expect(other.configure(f.settings)).rejects.toThrow();
   expect(other.status.listening).toBe(false);
   expect(other.status.error).not.toBe('');
+});
+
+test('LX06 reports player result independently of music resume and keeps speech literal', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'lx06-player-'));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  const script = join(dir, 'tts_play.sh');
+  await writeFile(
+    script,
+    `[ "$SYNTH_FAIL" = 1 ] && exit 1
+printf '{"code":%s}\\n' "$TTS_CODE"
+miplayer -f "$1"
+[ "$RESUME" = 1 ] && true
+`,
+  );
+  await writeFile(
+    join(dir, 'miplayer'),
+    '#!/bin/sh\nprintf "%s" "$2"\nexit "$PLAYER_RC"\n',
+    { mode: 0o700 },
+  );
+  let output = '';
+  const env = {
+    PATH: dir,
+    RESUME: '0',
+    PLAYER_RC: '0',
+    TTS_CODE: '0',
+    SYNTH_FAIL: '0',
+  };
+  const f = await fixture((command) => {
+    const result = spawnSync(
+      '/bin/sh',
+      ['-c', command.replace('/usr/sbin/tts_play.sh', './tts_play.sh')],
+      { cwd: dir, env, encoding: 'utf8' },
+    );
+    output = result.stdout;
+    return { exit_code: result.status ?? -1, stdout: output };
+  });
+  await f.speaker();
+  const text = "it's sunny; $(echo not-evaluated)";
+  const say = () => f.transport.say(text, new AbortController().signal);
+  for (const resume of ['0', '1']) {
+    env.RESUME = resume;
+    env.PLAYER_RC = '0';
+    await say();
+    expect(output.endsWith(text)).toBe(true);
+    env.PLAYER_RC = '1';
+    await rejects(say(), Error);
+  }
+  env.PLAYER_RC = '0';
+  env.TTS_CODE = '5';
+  await rejects(say(), Error);
+  env.TTS_CODE = '0';
+  env.SYNTH_FAIL = '1';
+  await rejects(say(), Error);
+});
+
+test('PCM streams over the same socket and stops on cancel', async () => {
+  const f = await fixture();
+  await f.speaker();
+  const controller = new AbortController();
+  const bytes = Buffer.alloc(2704, 7);
+  await f.transport.play(bytes, controller.signal);
+  expect(Buffer.concat(f.frames)).toEqual(bytes);
+  expect(f.calls.slice(-2)).toEqual(['start_play', 'stop_play']);
+  f.frames.length = 0;
+  const playing = f.transport.play(Buffer.alloc(48000), controller.signal);
+  await until(() => f.frames.length > 0);
+  controller.abort();
+  await expect(playing).rejects.toThrow();
+  expect(f.calls.at(-1)).toBe('stop_play');
+  expect(Buffer.concat(f.frames).length).toBeLessThan(48000);
+});
+
+test('wake replies require takeover, track reconnects and release before disconnect or unload', async () => {
+  const { transport, speaker, wake, settings } = await fixture();
+  const selected = { ...settings, customWake: true, targetSession: 'voice' };
+  await transport.configure(selected);
+  const first = await speaker();
+  expect(wake.mounted).toBe(false);
+  const active = { ...selected, takeover: true };
+  await transport.updateWake(active);
+  expect(wake.mounted).toBe(true);
+  await transport.updateWake(active);
+  expect(wake.flips).toBe(1);
+  await transport.updateWake({ ...active, customWake: false });
+  expect(wake.mounted).toBe(false);
+  await transport.updateWake(active);
+  await transport.updateWake(selected);
+  expect(wake.mounted).toBe(false);
+  await transport.updateWake(active);
+  first.terminate();
+  await until(() => !transport.status.ready);
+  wake.mounted = false;
+  await speaker();
+  await until(() => wake.mounted && transport.status.wakeState === 'active');
+  await transport.stop();
+  expect(wake.mounted).toBe(false);
+});
+
+test('missing wake pack never disables voice input and can be retried', async () => {
+  const { transport, speaker, wake, settings } = await fixture();
+  const policy = {
+    ...settings,
+    takeover: true,
+    customWake: true,
+    targetSession: 'voice',
+  };
+  wake.installed = false;
+  await speaker();
+  await transport.updateWake(policy);
+  expect(transport.status.wakeState).toBe('error');
+  expect(transport.status.ready).toBe(true);
+  expect(wake.mounted).toBe(false);
+  wake.installed = true;
+  await transport.updateWake(policy);
+  expect(transport.status.wakeState).toBe('active');
 });

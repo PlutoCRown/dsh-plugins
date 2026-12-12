@@ -4,19 +4,23 @@
 
 界面源码使用 `src/client.tsx`；JSX 编译为宿主 React 的 `createElement`，不打包另一份 React 或 JSX runtime。
 
-安装到 DSH Web profile 的独立扩展，在 **设置 → 内置插件 → 按类型区分** 展示已安装插件的静态潜在能力。包含全局条目、Agent 预设条目、停用条目，以及已安装但未选择的 bundle 声明；不以当前运行状态过滤。
+在 DSH Web 会话中，选择与「对话」「上下文」并列的 **插件分类** 页签。窗口较窄时可以在同一行的「…」菜单找到它。入口使用原生 `conversation.view`，仅对拥有插件清单读取权限的用户显示。
 
-本扩展通过 DSH 原生 `settings.plugins.tab` 注册“按类型区分”标签，与 TTS 的“语音”等插件页面共用“内置插件”入口。安装、启用或停用本扩展均不覆盖官方设置页及其他插件标签。
+- **预设** 显示当前会话实际加载的预设模块。即使另一个会话使用同名预设的其他版本，也只读取当前会话加入的版本。
+- **全局** 显示 DSH 正在运行、各会话共享的插件。
+- **全部** 合并两种来源，优先显示预设模块。同一模块出现多次时只展示一张卡片，保留来源标记。未运行的条目和仅安装的包不列入清单。
+
+模块列表来自运行状态。能力标签来自静态分析，可能包含已加载模块内部尚未触发的条件分支。
 
 ## 安装发布包
 
-要求 DSH `>=0.2.2-rc.1`，不是锁定某个 RC；Node 使用满足 DSH 要求的版本（本包声明 `>=22`）。下载已构建的 `.tgz` 后执行：
+要求 DSH `>=0.3.0-alpha.1` 和 Node.js `>=22`。下载已构建的 `.tgz` 后执行
 
 ```sh
-dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-plugin-classifier-0.1.0.tgz
+dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-plugin-classifier-0.2.2.tgz
 ```
 
-重新加载 DSH Web 并刷新页面后，打开 **设置 → 内置插件 → 按类型区分**。发布包可独立安装，无需 Bun、TypeScript 或本仓库；源码开发步骤见后文。
+重新加载 DSH Web 并刷新页面后打开已有会话。发布包可独立安装，无需 Bun、TypeScript 或本仓库。
 
 ## 标签
 
@@ -24,20 +28,20 @@ dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-plugin-classifie
 | ------ | ---------------------------------------------------------------------------- | --------------------------------------------- |
 | 第三方 | 所属 npm 包不在 `@deepseek-ai/` scope                                        | 这个插件由第三方提供                          |
 | 上下文 | 静态发现提示词/上下文操作、可能改写请求的生命周期钩子，或提供模型工具 schema | 该插件会修改 Agent 运行的上下文               |
-| Tool   | 发现连接到工具注册的定义，或存在无法解析名称的工具注册证据                   | 该插件为 Agent 提供tool                       |
-| Skill  | 发现 Skill 注册、提供方、目录声明或随包 `SKILL.md`                           | 该插件为 Agent 提供tool（按本次指定文案保留） |
+| Tool   | 发现连接到工具注册的定义，或存在无法解析名称的工具注册证据                   | 该插件为 Agent 提供工具                       |
+| Skill  | 发现 Skill 注册、提供方、目录声明或随包 `SKILL.md`                           | 该插件为 Agent 提供 Skill 或 Skill 目录 |
 | UI     | 发现 UI slot 注册，动态 slot 或直接浏览器 API 操作证据                       | 该插件调整了用户界面；附使用的 slot 名称列表  |
 | 自定义 | 包声明 `dsh.client`                                                          | 该插件会在你的浏览器运行自定义内容            |
 
 点击整张卡片展开/收起工具名称、操作接口、UI slots 和 Skill 内容。界面不展示源文件位置、Host/Client 后缀或扫描范围；JSON 报告仍保留完整证据。事件钩子以事件名作标题、接口名作描述。
 
-支持文本搜索、标签筛选、扫描进度、单个状态按钮（刷新/暂停/继续），以及“图标＋导出”。图标复用 DSH 平台提供的原生资源，不引入额外图标库。
+支持文本搜索、标签筛选、扫描进度、单个状态按钮（刷新/暂停/继续），以及“图标＋导出”。面板操作按钮复用 DSH 原生图标。
 
 标签说明使用 HTML `popover="hint"` / `popovertarget`，悬停或键盘聚焦即显示，支持点击、Escape、滚动长内容；不使用浏览器的原生 `title` 提示。卡片、按钮和提示颜色分别沿用官方 `settings-card-fill/stroke`、`bg-module-platform`、`tooltip-bg` 等语义 token。
 
 ## 缓存
 
-- 浏览器页面内保留最近结果，切换设置页后直接恢复。
+- 每次打开面板都从当前会话重新获取清单。关闭面板或切换会话会取消浏览器中的未完成请求。只有静态分析报告可跨会话复用。
 - Host 提供批量 `snapshot` 接口，一次取回清单及已缓存报告，不再为每个插件重新请求并展示扫描进度。
 - 报告持久化到 `$DSH_HOME/cache/plutocrown-plugin-classifier/<profile>/`；文件 0600，目录 0700。
 - 同一进程内的命中只读内存；新进程首次恢复时校验相关文件/目录的 mtime、ctime、大小，不重新解析源代码。新增、删除、修改文件或包版本/扫描器版本变化会使相应缓存失效。
@@ -58,14 +62,14 @@ dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-plugin-classifie
 
 ## 结构
 
-- `src/catalog.ts`：通过 DSH 权威包解析器收集运行条目、预设及 bundle 静态声明。
+- `src/catalog.ts`：用会话的 Agent 上下文查询实际预设组合，合并运行中的全局条目并解析所属包。
 - `src/scanner.ts`：只读 AST / YAML / Skill 资源分析。
 - `src/cache.ts`：带文件元数据校验的内存与跨进程磁盘缓存。
 - `src/index.ts`：认证后的只读 HTTP API、扫描缓存及有限并发。
-- `src/client.tsx`：浏览器模块，注册 `settings.plugins.tab`，标签名为“按类型区分”。
-- `cordis.patch.yml`：插入分类插件条目，不修改其他设置入口。
+- `src/client.tsx`：注册会话页签，按会话 ID 读取清单和报告。
+- `cordis.patch.yml`：插入分类插件条目。
 
-Host 在 Node.js 进程里读取文件并分析；Client 运行在浏览器中，负责设置页渲染与交互，通过同源认证接口获取报告。分类扩展没有注册 Agent 工具。
+Host 在 Node.js 进程里读取文件并分析；Client 运行在浏览器中，负责页签渲染与交互，通过同源认证接口获取报告。分类扩展没有注册 Agent 工具。
 
 ## 本地开发
 
@@ -93,15 +97,11 @@ dsh plugin --profile web add link:/absolute/path/to/dsh-plugins/dsh-plugin-class
 
 `dev/` 包含本机认证 Remote 与只读回归脚本。凭据由启动环境提供，或读取本项目测试 DSH 进程自己的 `outputs/dsh-development.log`；不读取个人浏览器资料。`outputs/` 被 Git 忽略，可能包含本地路径和启动 URL，勿上传。
 
-## 已验证
+## 会话接口验证
 
-- TypeScript 严格检查、声明输出和客户端构建通过；构建产物的注册检查确认仅注入 `settings.plugins.tab`，不注册独立设置导航或覆盖其他入口。依据项目 `AGENTS.md`，仓库不长期保留单元测试文件。
-- Bun 生成的发行包在独立临时目录通过 `bun add --production` 安装，Node 可直接导入 Host；全部导出与资源文件存在。
-- 原生 DSH `0.2.2-rc.3` 当前实例已加载 `@plutocrown/dsh-plugin-classifier`；分类插件、官方“内置插件”和 TTS 三个组件均为 `active`。当前页面脚本包含“按类型区分”标签。
-- 真实插件样本：文件工具 5 个，Bash 1 个，Better Sidebar 的 `sidebar_open`、UI slots 和上下文操作；Agent 预设包的 4 个 Skill 文件。
-- 认证接口拒绝未登录请求，扫描接口只接受目录清单生成的 ID，不接受任意文件路径。
-- 当前目录接口返回 291 个模块；插件自扫描识别到 `settings.plugins.tab`，没有 `settings.section`，扫描无错误。持久缓存保留原有文件元数据与扫描器版本校验。
-- 视觉验收需用户明确授权；日常验证使用类型检查、构建、发布包及原生 DSH 接口，不启动浏览器视觉工具。
+在自己的测试进程中设置 `DSH_LAUNCH_URL` 和已有测试会话的 `DSH_SESSION_ID` 后，运行 `bun dev/verify.ts` 抽查样本或 `bun dev/verify-all.ts` 扫描该会话的完整清单。
+
+原生认证接口位于 `/api/plutocrown-plugin-classifier/`。`catalog`、`snapshot`、`scan` 均要求 `sessionId`。`scan` 仅接受当前会话清单中的模块 ID。可用两个不同预设的会话检查清单差异和缓存隔离。
 
 ## 相邻项目
 
@@ -110,4 +110,4 @@ dsh plugin --profile web add link:/absolute/path/to/dsh-plugins/dsh-plugin-class
 - [dsh-plugin-security-review](https://github.com/ateen18/dsh-plugin-security-review)：设置中的插件静态安全审查和文件行证据。
 - [dsh-community-plugins](https://github.com/HubaKing/dsh-community-plugins)：离线插件兼容性、slot 契约和风险检查。
 
-这些项目与本项目有交集；本项目当前聚焦每个模块的静态潜在能力，包括未启用代码，而不是运行时工具开关或安全评分。
+本项目聚焦当前会话已启用模块的静态潜在能力，不修改运行时工具开关。

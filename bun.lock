@@ -25,14 +25,14 @@
     },
     "dsh-miloco": {
       "name": "@plutocrown/dsh-miloco",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "dependencies": {
         "zod": "^4.6.7",
       },
     },
     "dsh-open-xiaoai": {
       "name": "@plutocrown/dsh-open-xiaoai",
-      "version": "0.1.2",
+      "version": "0.6.0",
       "dependencies": {
         "ws": "8.22.1",
         "zod": "^4.6.7",
@@ -40,7 +40,7 @@
     },
     "dsh-plugin-classifier": {
       "name": "@plutocrown/dsh-plugin-classifier",
-      "version": "0.1.0",
+      "version": "0.2.2",
       "dependencies": {
         "acorn": "8.19.0",
         "yaml": "^2.8.1",
