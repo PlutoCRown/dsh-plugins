@@ -36,14 +36,41 @@ test('voice thinking spans synthesis, playback wins, and the listening light end
   await lights.sync();
   lights.playback(true);
   await lights.sync();
-  lights.synthesis(false);
-  lights.playback(false);
   lights.listening(true);
+  lights.playback(false);
+  // Playback can end before both the synthesis callback and the agent turn.
+  await lights.sync();
+  expect(effects.at(-1)).toBe('listening');
+  lights.synthesis(false);
+  await lights.sync();
+  expect(effects.at(-1)).toBe('listening');
   lights.idle(agent);
   await lights.sync();
   lights.listening(false);
   await lights.sync();
   expect(effects).toEqual(['thinking', 'speaking', 'listening', 'off']);
+});
+
+test('a follow-up starts a fresh thinking phase and playback without a mic does not light listening', async () => {
+  const { lights, agent, effects } = fixture();
+  lights.turn(agent, true);
+  lights.listening(true);
+  await lights.sync();
+  lights.turn(agent, true);
+  await lights.sync();
+  lights.playback(true);
+  await lights.sync();
+  lights.playback(false);
+  await lights.sync();
+  lights.idle(agent);
+  await lights.sync();
+  expect(effects).toEqual([
+    'listening',
+    'thinking',
+    'speaking',
+    'thinking',
+    'off',
+  ]);
 });
 
 test('disabling lights prevents queued playback and cancels renewal even with a slow speaker', async () => {

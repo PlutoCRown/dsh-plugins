@@ -25,14 +25,19 @@ release() {
     : >lease
 }
 
-# The native service can clear its thinking effect after a few seconds.
-# Reapply only if the lamp is free. Never clear unrelated system effects.
-refresh() {
+# LX06 may report an effect as queued without actually displaying it if a
+# shut is still in progress. Hand over directly when our effect is in front.
+show() {
     [ ! -f /tmp/mipns/mute ] || return 0
     [ "$(cat /tmp/silent.flag 2>/dev/null || :)" != 1 ] || return 0
     status=$(ubus -t1 -S call led status) || return 1
-    [ "$status" = '{"info":""}' ] || return 0
-    ubus -t1 -S call led show "{\"L\":$held}" >/dev/null
+    if [ "$status" != '{"info":""}' ]; then
+        [ "$1" != "$held" ] && [ "$held" != 0 ] || return 0
+        current=$(echo "$status" | jsonfilter -e '@.info' | jsonfilter -e '@.effect[0].type') || return 1
+        [ "$current" = "$held" ] || return 0
+    fi
+    ubus -t1 -S call led show "{\"L\":$1}" >/dev/null
+    if [ "$1" != "$held" ] && [ "$held" != 0 ]; then sleep 0.1; fi
 }
 
 # Detach a single bounded watcher, even if the host disappears mid-turn.
@@ -46,13 +51,16 @@ watch() {
             release || :
             exit 0
         fi
-        refresh || :
+        show "$held" || :
         flock -u 9
     done
 }
 
 read_state
-if [ "$held" != "$want" ]; then release; fi
+if [ "$held" != "$want" ]; then
+    if [ "$held" != 0 ] && [ "$want" != 0 ]; then show "$want"; fi
+    release
+fi
 if [ "$want" != 0 ]; then
     held=$want
     echo "$held $((now + 8))" >lease
@@ -63,5 +71,5 @@ if [ "$want" != 0 ]; then
         # Replace them permanently in the subshell so run_shell can return.
         (exec </dev/null >/dev/null 2>&1; watch) &
     fi
-    refresh
+    show "$held"
 fi

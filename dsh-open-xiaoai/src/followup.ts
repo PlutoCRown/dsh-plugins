@@ -61,6 +61,7 @@ interface Window {
   idle?: ReturnType<typeof setTimeout>;
   drain?: ReturnType<typeof setTimeout>;
   listening: boolean;
+  waiting: boolean;
 }
 
 export class FollowUp {
@@ -86,7 +87,11 @@ export class FollowUp {
     const w = this.current;
     if (!w || w.capture.signal.aborted) return this.error ? 'error' : 'off';
     if (this.playing) return 'playing';
-    return w.idle ? 'waiting' : w.listening ? 'listening' : 'off';
+    return w.waiting && w.listening
+      ? 'waiting'
+      : w.listening
+        ? 'listening'
+        : 'off';
   }
   get owner() {
     return this.current?.agent;
@@ -110,6 +115,7 @@ export class FollowUp {
     if (existing?.agent === agent && !existing.capture.signal.aborted) {
       clearTimeout(existing.idle);
       existing.idle = undefined;
+      existing.waiting = false;
       return;
     }
     this.stop();
@@ -146,7 +152,14 @@ export class FollowUp {
         });
       },
     );
-    const w: Window = { agent, cancel, capture, worker, listening: false };
+    const w: Window = {
+      agent,
+      cancel,
+      capture,
+      worker,
+      listening: false,
+      waiting: false,
+    };
     this.current = w;
     capture.signal.addEventListener('abort', () => this.onWaiting?.(false), {
       once: true,
@@ -163,16 +176,21 @@ export class FollowUp {
           Date.now() < this.resumeAt
         )
           return;
-        if (!w.listening && w.idle) this.onWaiting?.(true);
+        if (!w.listening && w.waiting) this.onWaiting?.(true);
         w.listening = true;
         worker.send(data);
       })
       .catch(fail);
   }
+  private waitForSpeech(w: Window) {
+    if (w.waiting || w.capture.signal.aborted) return;
+    w.waiting = true;
+    if (w.listening) this.onWaiting?.(true);
+  }
   idle(agent: Agent) {
     const w = this.current;
     if (w?.agent !== agent || w.idle || w.capture.signal.aborted) return;
-    if (w.listening) this.onWaiting?.(true);
+    this.waitForSpeech(w);
     w.idle = setTimeout(() => {
       if (this.current !== w) return;
       // Stop the microphone at the deadline. Finish decoding already received audio only.
@@ -185,8 +203,11 @@ export class FollowUp {
     this.playing = active;
     if (!active) this.resumeAt = Date.now() + 250;
     const w = this.current;
-    if (active && w && !w.capture.signal.aborted)
-      w.worker.send(Buffer.alloc(0));
+    if (!w || w.capture.signal.aborted) return;
+    // The agent may still be finishing tools long after the audio has ended.
+    // Show the open microphone now; only start the grace timer at agent idle.
+    if (active) w.worker.send(Buffer.alloc(0));
+    else this.waitForSpeech(w);
   }
   stop() {
     const w = this.current;

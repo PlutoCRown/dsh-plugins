@@ -88,6 +88,23 @@ test('only a selected speaker turn can hold capture, and a follow-up renews the 
   f.result();
   expect(f.turns).toHaveLength(1);
 });
+test('playback opens the follow-up indication immediately, independent of slow post-speech tool calls', async () => {
+  const f = fixture();
+  const waiting: boolean[] = [];
+  f.service.onWaiting = (active) => waiting.push(active);
+  f.service.turn(f.agent, true);
+  f.frame();
+  f.service.playback(true);
+  f.service.playback(false);
+  expect(waiting).toEqual([true]);
+  await delay(70);
+  expect(f.captures[0]?.aborted).toBe(false);
+  f.service.idle(f.agent);
+  expect(waiting).toEqual([true]);
+  await delay(70);
+  expect(waiting).toEqual([true, false]);
+  expect(f.captures[0]?.aborted).toBe(true);
+});
 test('typed input, disconnection and manual stop discard stale transcripts and close capture', () => {
   for (const reason of ['typed', 'disconnect', 'off']) {
     const f = fixture();

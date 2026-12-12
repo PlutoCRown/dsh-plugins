@@ -41,6 +41,7 @@ export class DialogueLights {
   }
   playback(active: boolean) {
     this.playing = active;
+    if (active) this.synthesizing = false;
     this.sync();
   }
   listening(active: boolean) {
@@ -54,11 +55,13 @@ export class DialogueLights {
       ? 'off'
       : this.playing
         ? 'speaking'
-        : this.synthesizing || this.agent
+        : this.synthesizing
           ? 'thinking'
           : this.waiting && s.continuous
             ? 'listening'
-            : 'off';
+            : this.agent
+              ? 'thinking'
+              : 'off';
     return this.set(next);
   }
   reset() {
