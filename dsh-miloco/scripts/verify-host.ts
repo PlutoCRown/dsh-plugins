@@ -37,6 +37,30 @@ try {
         'Bearer fixture-backend-secret',
       );
       const path = new URL(request.url).pathname;
+      if (path === '/api/miot/home')
+        return Response.json({
+          code: 0,
+          data: {
+            devices: [
+              {
+                name: 'Radar',
+                room: 'Office',
+                online: true,
+                did: 'must-not-leak',
+                spec: { secret: 'must-not-leak' },
+              },
+            ],
+          },
+        });
+      if (path === '/api/tasks/summary')
+        return Response.json({ code: 0, data: [] });
+      if (path === '/api/rules/office/logs') {
+        assert.equal(new URL(request.url).searchParams.get('limit'), '12');
+        return Response.json({
+          code: 0,
+          data: { total_items: 0, rule_logs: [] },
+        });
+      }
       if (path === '/api/miot/status')
         return Response.json({
           code: 0,
@@ -110,15 +134,25 @@ try {
   );
   await writeFile(join(profile, 'cordis.yml'), '[]\n');
   // Inspect native per-agent tool resolution without a model turn or production-only API.
-  const inspector = join(sandbox, 'capabilities.mjs');
+  const inspector = join(profile, 'capabilities.mjs');
   await writeFile(
     inspector,
-    `export const inject = ['connection', 'sessionController', 'tools'];
+    `export const inject = ['connection', 'sessionController', 'tools', 'systemPrompt'];
 export function apply(ctx) {
   ctx.effect(() => ctx.connection.fetch.register({ path: '/api/miloco-verification/capabilities', methods: ['GET'], requestBody: 'buffered', async fetch(request) {
     const { agent, error } = await ctx.sessionController.resolveAgent(new URL(request.url).searchParams.get('sessionId'));
     if (error || !agent) return Response.json({ error: 'session unavailable' }, { status: 400 });
-    return Response.json({ tools: ctx.tools.schemas(agent).map(tool => tool.name) });
+    const tools = (ctx.tools.getAll?.(agent) ?? ctx.tools.schemas(agent)).map(tool => tool.name);
+    // PTC exposes the SDK bindings through run_code instead of native tools.
+    if (tools.includes('run_code') && ctx.tools.getAll) {
+      const { ToolStep } = await import('@deepseek-ai/dsh-tools/pipeline');
+      const toolStep = ToolStep.capture(ctx.tools, agent);
+      const { sections } = await ctx.systemPrompt.assemble({scope:agent,toolStep});
+      const sdk = sections.find(section => section.name === 'tools:sdk')?.text ?? '';
+      for (const name of ['miloco_cli','mihome_automation','skill'])
+        if (sdk.includes(name+'(') || sdk.includes(name+':')) tools.push(name);
+    }
+    return Response.json({ tools });
   } }));
 }`,
   );
@@ -209,6 +243,20 @@ export function apply(ctx) {
     Origin: base,
     'Content-Type': 'application/json',
   };
+  for (const path of ['devices', 'tasks', 'logs?rule=office&limit=12']) {
+    const url = base + '/api/plutocrown-miloco/' + path;
+    assert.notEqual((await fetch(url)).status, 200);
+    assert.notEqual(
+      (await fetch(url, { headers, method: 'POST', body: '{}' })).status,
+      200,
+    );
+    const read = await fetch(url, { headers });
+    assert.equal(read.status, 200, await read.clone().text());
+    assert.doesNotMatch(
+      await read.text(),
+      /must-not-leak|fixture-backend-secret/,
+    );
+  }
   const serverApi = `${base}/api/plutocrown-miloco/server`;
   const serverStatus = await fetch(serverApi, { headers });
   assert.equal(serverStatus.status, 200);
@@ -444,6 +492,14 @@ export function apply(ctx) {
   );
   assert.equal(saved.agent.platform, '');
   assert.equal(saved.server.token, 'fixture-backend-secret');
+  for (const authorization of ['', 'Bearer invalid', saved.agent.auth_bearer]) {
+    const rejected = await fetch(saved.agent.webhook_url, {
+      method: 'POST',
+      headers: { Authorization: authorization },
+      body: JSON.stringify({ action: 'get_trace' }),
+    });
+    assert.equal(rejected.status, 401);
+  }
   const retiredEvent = await fetch(saved.agent.webhook_url, {
     method: 'POST',
     headers: {

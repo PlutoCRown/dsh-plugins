@@ -9,13 +9,12 @@ export interface CommandOptions {
   signal: AbortSignal;
   logPath: string;
   env?: NodeJS.ProcessEnv;
-  timeoutMs?: number;
 }
 export type RunCommand = (
   command: string,
   args: string[],
   options: CommandOptions,
-) => Promise<string>;
+) => Promise<void>;
 export function signalProcess(
   child: ChildProcess,
   signal: NodeJS.Signals,
@@ -42,15 +41,14 @@ export async function privateLog(path: string): Promise<WriteStream> {
 export const runCommand: RunCommand = async (command, args, options) => {
   options.signal.throwIfAborted();
   const log = await privateLog(options.logPath);
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: { ...process.env, ...options.env },
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let output = '',
-      written = 0,
+    let written = 0,
       stopped = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
@@ -60,7 +58,7 @@ export const runCommand: RunCommand = async (command, args, options) => {
       killTimer = setTimeout(() => signalProcess(child, 'SIGKILL'), 1500);
       killTimer.unref();
     };
-    const timer = setTimeout(stop, options.timeoutMs ?? 15 * 60_000);
+    const timer = setTimeout(stop, 15 * 60_000);
     timer.unref();
     const append = (chunk: Buffer) => {
       if (written < 8 * 1024 * 1024) {
@@ -68,10 +66,7 @@ export const runCommand: RunCommand = async (command, args, options) => {
         written += chunk.length;
       }
     };
-    child.stdout!.on('data', (chunk: Buffer) => {
-      if (output.length < 65_536) output += chunk.toString();
-      append(chunk);
-    });
+    child.stdout!.on('data', append);
     child.stderr!.on('data', append);
     options.signal.addEventListener('abort', stop, { once: true });
     if (options.signal.aborted) stop();
@@ -93,7 +88,7 @@ export const runCommand: RunCommand = async (command, args, options) => {
       else if (failure) reject(failure);
       else if (code !== 0)
         reject(new Error(`${command} 执行失败，请查看本机安装日志。`));
-      else resolve(output.trim());
+      else resolve();
     });
   });
 };

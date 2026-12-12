@@ -1,3 +1,4 @@
+import { logOptions, readLogs, readTasks } from './records.js';
 import { z } from 'zod';
 import { join } from 'node:path';
 import { readJson } from './store.js';
@@ -94,6 +95,8 @@ export function validateArguments(
   const [group, command] = result.data;
   const commands: Record<string, string[]> = {
     account: ['status'],
+    task: ['list'],
+    rule: ['logs'],
     device: [
       'list',
       'spec',
@@ -196,6 +199,12 @@ export async function runCommand(
   const get = (path: string) => request('GET', path, undefined, signal),
     post = (path: string, body?: unknown) =>
       request('POST', path, body, signal);
+  if (group === 'task' && command === 'list') {
+    if (raw.length) throw new Error('任务列表不接受额外参数。');
+    return readTasks({ request }, signal);
+  }
+  if (group === 'rule' && command === 'logs')
+    return readLogs({ request }, logOptions(raw), signal);
   if (group === 'account') {
     if (rest.length) throw new Error('账号状态不接受额外参数。');
     return get('/api/miot/status');

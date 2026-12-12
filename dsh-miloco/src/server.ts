@@ -1,3 +1,4 @@
+import { DeviceView } from './device-view.js';
 import { z } from 'zod';
 import { access, mkdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -5,12 +6,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Store, readJson, writePrivate } from './store.js';
 import {
-  DEFAULT_REVISION,
   OFFICIAL_LICENSE,
   OFFICIAL_REPOSITORY,
-  type ServerInstallation,
   type ServerPolicy,
-  type ServerRelease,
   type ServerStatus,
 } from './server-types.js';
 import {
@@ -31,27 +29,14 @@ export interface ServerDependencies {
   platform?: NodeJS.Platform;
   startupTimeoutMs?: number;
 }
-const refSchema = z
-  .string()
-  .regex(/^(?:[a-f0-9]{40}|v?\d[A-Za-z0-9._-]{0,79})$/);
 const policySchema = z.object({
   mode: z.enum(['managed', 'external']),
   autoStart: z.boolean(),
   port: z.int().min(1024).max(65535),
-  ref: refSchema,
 });
 const policyPatch = policySchema.exactPartial().strict();
-const releaseSchema = z.object({
-  id: z.string().regex(/^[a-f0-9-]{36}$/),
-  revision: z.string().regex(/^[a-f0-9]{40}$/),
-  ref: refSchema,
-  installedAt: z
-    .string()
-    .refine((value) => Number.isFinite(Date.parse(value))),
-});
 const installationSchema = z.object({
-  active: releaseSchema.optional(),
-  previous: releaseSchema.optional(),
+  active: z.object({ id: z.uuid() }).optional(),
 });
 const configSchema = z.looseObject({
   server: z
@@ -65,19 +50,18 @@ const configSchema = z.looseObject({
     .optional(),
   directories: z.record(z.string(), z.unknown()).optional(),
 });
-function validatePolicy(value: unknown): ServerPolicy {
-  const result = policySchema.safeParse(value);
-  if (!result.success)
-    throw new Error(
-      '无效的服务端设置；版本应为官方 tag 或完整 commit SHA。',
-    );
-  return result.data;
-}
 export class OfficialServer {
   readonly root: string;
   private ready?: Promise<void>;
   private policy!: ServerPolicy;
-  private installation: ServerInstallation = {};
+  private activeId?: string;
+  private readonly devices = new DeviceView();
+  async deviceView() {
+    await this.initialize();
+    if (this.disposed || this.policy.mode !== 'managed' || !this.activeId)
+      return null;
+    return this.devices.load(join(this.root, 'releases', this.activeId, 'source/web'));
+  }
   private phase: ServerStatus['phase'] = 'idle';
   private message = '';
   private logPath = '';
@@ -107,16 +91,15 @@ export class OfficialServer {
         join(settings.home, 'config.json'),
         null,
       )) !== null;
-    const saved = await readJson<ServerPolicy | null>(
+    const saved = await readJson<unknown>(
       join(this.root, 'policy.json'),
       null,
     );
-    this.policy = validatePolicy(
+    this.policy = policySchema.parse(
       saved ?? {
         mode: hasExisting ? 'external' : 'managed',
         autoStart: true,
         port: 1810,
-        ref: DEFAULT_REVISION,
       },
     );
     if (!saved)
@@ -125,12 +108,12 @@ export class OfficialServer {
       await readJson(join(this.root, 'installation.json'), {}),
     );
     if (!installation.success)
-      throw new Error('服务端版本记录损坏，请修复后重试。');
-    this.installation = installation.data;
+      throw new Error('服务端安装记录损坏，请修复后重试。');
+    this.activeId = installation.data.active?.id;
     if (
       this.policy.mode === 'managed' &&
       this.policy.autoStart &&
-      this.installation.active &&
+      this.activeId &&
       !this.disposed
     )
       this.begin(() => this.startInternal());
@@ -139,10 +122,7 @@ export class OfficialServer {
     await this.initialize();
     return {
       policy: { ...this.policy },
-      installed: Boolean(this.installation.active),
-      ...(this.installation.active
-        ? { release: { ...this.installation.active } }
-        : {}),
+      installed: Boolean(this.activeId),
       phase: this.phase,
       busy: Boolean(this.operation),
       running: this.alive,
@@ -150,9 +130,6 @@ export class OfficialServer {
       logPath: this.logPath,
       repository: OFFICIAL_REPOSITORY,
       license: OFFICIAL_LICENSE,
-      ...(this.alive
-        ? { dashboardUrl: `http://127.0.0.1:${this.policy.port}/` }
-        : {}),
     };
   }
   private begin(action: () => Promise<void>): void {
@@ -231,9 +208,6 @@ export class OfficialServer {
       this.editing = false;
     }
   }
-  private directory(release: ServerRelease): string {
-    return join(this.root, 'releases', release.id);
-  }
   private step(phase: ServerStatus['phase'], message: string): void {
     this.phase = phase;
     this.message = message;
@@ -245,9 +219,10 @@ export class OfficialServer {
     const controller = this.cancel!;
     const id = randomUUID(),
       folder = join(this.root, 'releases', id),
-      source = join(folder, 'source');
+      source = join(folder, 'source'),
+      backend = join(source, 'backend'),
+      web = join(source, 'web');
     this.logPath = join(this.root, 'logs', `install-${id}.log`);
-    const ref = this.policy.ref;
     const options = {
       signal: controller.signal,
       logPath: this.logPath,
@@ -258,82 +233,24 @@ export class OfficialServer {
         GIT_WORK_TREE: undefined,
         GIT_INDEX_FILE: undefined,
         PYTHONNOUSERSITE: '1',
-        UV_PROJECT_ENVIRONMENT: join(source, 'backend/.venv'),
+        UV_PROJECT_ENVIRONMENT: join(backend, '.venv'),
         MILOCO_HOME: join(folder, 'probe-home'),
       },
     };
     let committed = false;
     try {
       await mkdir(folder, { recursive: true, mode: 0o700 });
-      this.step('checking', '检查 Git、uv 和 pnpm。');
-      for (const command of ['git', 'uv', 'pnpm']) {
-        const version = await this.run(command, ['--version'], {
-          ...options,
-          cwd: folder,
-          timeoutMs: 10_000,
-        });
-        if (command === 'pnpm') {
-          const match = /^(\d+)\.(\d+)\./.exec(version.trim());
-          if (
-            !match ||
-            Number(match[1]) < 12 ||
-            (Number(match[1]) === 12 && Number(match[2]) < 7)
-          )
-            throw new Error(
-              '完整源码安装需要 pnpm 12.7 或更新版本，请先升级 pnpm。',
-            );
-        }
-      }
-      this.step('downloading', '正在从小米官方仓库下载完整源码。');
-      await this.run('git', ['init', source], { ...options, cwd: folder });
+      this.step('downloading', '正在下载最新的 Miloco 源码。');
       await this.run(
         'git',
-        ['remote', 'add', 'origin', OFFICIAL_REPOSITORY],
-        {
-          ...options,
-          cwd: source,
-        },
+        ['clone', '--depth', '1', OFFICIAL_REPOSITORY, source],
+        { ...options, cwd: folder },
       );
-      await this.run('git', ['fetch', '--depth', '1', 'origin', ref], {
+      this.step('python', '正在准备 Python 环境。');
+      await this.run('uv', ['sync', '--locked', '--no-dev'], {
         ...options,
-        cwd: source,
+        cwd: backend,
       });
-      await this.run('git', ['checkout', '--detach', 'FETCH_HEAD'], {
-        ...options,
-        cwd: source,
-      });
-      const revision = (
-        await this.run('git', ['rev-parse', 'HEAD'], {
-          ...options,
-          cwd: source,
-        })
-      ).trim();
-      if (
-        !/^[a-f0-9]{40}$/.test(revision) ||
-        (/^[a-f0-9]{40}$/.test(ref) && revision !== ref)
-      )
-        throw new Error('官方源码版本校验失败。');
-      for (const file of [
-        'LICENSE.md',
-        'backend/uv.lock',
-        'backend/miloco/src/miloco/main.py',
-        'web/pnpm-lock.yaml',
-      ])
-        await access(join(source, file));
-      this.step('python', '正在准备完整官方 Python 环境。');
-      await this.run(
-        'uv',
-        [
-          'sync',
-          '--locked',
-          '--no-dev',
-          '--python',
-          '3.11',
-          '--project',
-          join(source, 'backend'),
-        ],
-        { ...options, cwd: join(source, 'backend') },
-      );
       this.step('web', '正在安装依赖并构建官方 Web 面板。');
       await this.run(
         'pnpm',
@@ -341,28 +258,24 @@ export class OfficialServer {
           '--ignore-workspace',
           'install',
           '--frozen-lockfile',
-          '--allow-build=esbuild',
+          '--ignore-scripts',
         ],
-        { ...options, cwd: join(source, 'web') },
+        { ...options, cwd: web },
       );
       await this.run('pnpm', ['--ignore-workspace', 'run', 'build'], {
         ...options,
-        cwd: join(source, 'web'),
+        cwd: web,
       });
-      this.step('verifying', '正在检查完整服务端入口和面板资源。');
+      this.step('verifying', '正在检查服务端和面板资源。');
       for (const file of [
         'web/dist/index.html',
         'web/dist/watch.html',
         'web/dist/assets',
         'web/dist/fonts',
-        'backend/miloco/src/miloco/perception/models/det_4C.onnx',
       ])
         await access(join(source, file));
       const modelHeader = await readFile(
-        join(
-          source,
-          'backend/miloco/src/miloco/perception/models/det_4C.onnx',
-        ),
+        join(backend, 'miloco/src/miloco/perception/models/det_4C.onnx'),
       );
       if (
         modelHeader
@@ -374,12 +287,12 @@ export class OfficialServer {
           '官方模型仍为 Git LFS 指针，请安装 Git LFS 后重新安装。',
         );
       await this.run(
-        join(source, 'backend/.venv/bin/python'),
+        join(backend, '.venv/bin/python'),
         [
           '-c',
           'from miloco.main import start_server; assert callable(start_server)',
         ],
-        { ...options, cwd: join(source, 'backend') },
+        { ...options, cwd: backend },
       );
       await this.run('git', ['diff', '--exit-code', 'HEAD', '--'], {
         ...options,
@@ -387,22 +300,12 @@ export class OfficialServer {
       });
       controller.signal.throwIfAborted();
       if (this.disposed) throw new Error('插件已卸载。');
-      const release: ServerRelease = {
-        id,
-        revision,
-        ref,
-        installedAt: new Date().toISOString(),
-      };
-      const next = {
-        active: release,
-        ...(this.installation.active
-          ? { previous: this.installation.active }
-          : {}),
-      };
-      await writePrivate(join(this.root, 'installation.json'), next);
-      this.installation = next;
+      await writePrivate(join(this.root, 'installation.json'), {
+        active: { id },
+      });
+      this.activeId = id;
       committed = true;
-      this.step('idle', '完整官方服务端已安装。');
+      this.step('idle', 'Miloco 服务端已安装。');
       if (
         this.policy.mode === 'managed' &&
         this.policy.autoStart &&
@@ -422,8 +325,8 @@ export class OfficialServer {
     if (this.policy.mode !== 'managed')
       throw new Error('请先选择由插件管理服务端。');
     if (this.child || this.alive) return;
-    const release = this.installation.active;
-    if (!release) throw new Error('请先点击安装 Miloco 服务端。');
+    const id = this.activeId;
+    if (!id) throw new Error('请先点击安装 Miloco 服务端。');
     if (
       await (this.dependencies.occupied ?? portOccupied)(this.policy.port)
     )
@@ -431,7 +334,7 @@ export class OfficialServer {
         '后端端口已被其他服务占用；请修改端口或自行停止原服务。插件不会停止外部进程。',
       );
     const controller = this.cancel!;
-    const source = join(this.directory(release), 'source'),
+    const source = join(this.root, 'releases', id, 'source'),
       python = join(source, 'backend/.venv/bin/python');
     await access(python);
     const settings = await this.store.settings(),
@@ -491,9 +394,9 @@ export class OfficialServer {
         await writePrivate(join(backup, 'config.json'), config);
       await backupDatabase(settings.home, backup, config);
       await writePrivate(configPath, next);
-      this.logPath = join(this.root, 'logs', `server-${release.id}.log`);
+      this.logPath = join(this.root, 'logs', `server-${id}.log`);
       const log = await privateLog(this.logPath);
-      this.step('starting', '正在启动完整官方 Miloco 服务端。');
+      this.step('starting', '正在启动 Miloco 服务端。');
       const child = (this.dependencies.spawn ?? spawn)(
         python,
         ['-m', 'miloco.main'],
@@ -577,7 +480,7 @@ export class OfficialServer {
             };
             if (response.ok && value.code === 0 && value.data) {
               this.alive = true;
-              this.step('running', '完整官方 Miloco 服务端正在运行。');
+              this.step('running', 'Miloco 服务端正在运行。');
               return;
             }
           } catch {
@@ -630,6 +533,7 @@ export class OfficialServer {
   }
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.devices.dispose();
     this.cancel?.abort();
     await this.operation;
     await this.stopInternal();

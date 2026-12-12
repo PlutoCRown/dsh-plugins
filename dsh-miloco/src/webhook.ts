@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { join } from 'node:path';
 import { readJson, writePrivate, type Store } from './store.js';
-import type { Delivery, EventInput } from './types.js';
+import type { Delivery, EventInput, Settings } from './types.js';
 
 export const WEBHOOK = '/plutocrown-miloco/webhook';
 const configurations = new Map<string, Promise<unknown>>();
@@ -37,17 +37,43 @@ const webhookSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
+const endpoint = z
+  .url({ protocol: /^https?$/ })
+  .transform((value) => new URL(value))
+  .refine(
+    (url) =>
+      url.pathname === WEBHOOK &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash,
+    `地址必须使用 http(s) 并以 ${WEBHOOK} 结尾。`,
+  );
+const webhookConfig = z.object({
+  agent: z.object({
+    platform: z.literal(''),
+    webhook_url: endpoint,
+    auth_bearer: z.string(),
+  }),
+});
+
+/** Only report a local configuration that points back to this profile. */
+export async function configuredWebhook(
+  settings: Settings,
+): Promise<string | null> {
+  const config = await readJson<unknown>(
+    join(settings.home, 'config.json'),
+    null,
+  ).catch(() => null);
+  const result = webhookConfig.safeParse(config);
+  return result.success && result.data.agent.auth_bearer === settings.pushToken
+    ? result.data.agent.webhook_url.href
+    : null;
+}
+
 /** Configure Miloco's built-in WebhookAdapter; never install executable code. */
 export async function configureWebhook(store: Store, webhookUrl: unknown) {
-  const url = new URL(z.url({ protocol: /^https?$/ }).parse(webhookUrl));
-  if (
-    url.pathname !== WEBHOOK ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    throw new Error(`地址必须使用 http(s) 并以 ${WEBHOOK} 结尾。`);
+  const url = endpoint.parse(webhookUrl);
   const settings = await store.settings();
   if (!settings.pushEnabled) throw new Error('请先保存并开启事件推送。');
   const previous = configurations.get(settings.home) ?? Promise.resolve();
@@ -56,8 +82,7 @@ export async function configureWebhook(store: Store, webhookUrl: unknown) {
     .then(async () => {
       const file = join(settings.home, 'config.json');
       const parsed = configSchema.safeParse(await readJson(file, null));
-      if (!parsed.success)
-        throw new Error('指定目录没有有效的 Miloco 配置。');
+      if (!parsed.success) throw new Error('指定目录没有有效的 Miloco 配置。');
       const config = parsed.data,
         agent = config.agent;
       const changed =
@@ -70,8 +95,7 @@ export async function configureWebhook(store: Store, webhookUrl: unknown) {
           'dsh-webhook',
           'previous-config.json',
         );
-        if (!(await readJson(backup, null)))
-          await writePrivate(backup, config);
+        if (!(await readJson(backup, null))) await writePrivate(backup, config);
         await writePrivate(file, {
           ...config,
           agent: {

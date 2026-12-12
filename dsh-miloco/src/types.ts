@@ -117,6 +117,7 @@ export interface HostContext {
   webServer: {
     register(route: {
       kind: 'exact';
+      auth: 'anonymous';
       path: string;
       handler(
         req: import('node:http').IncomingMessage,

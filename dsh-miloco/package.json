@@ -30,6 +30,7 @@
     "locale/*.json",
     "icon.svg",
     "skills",
+    "panel/build.mjs",
     "README.md"
   ],
   "scripts": {
@@ -73,6 +74,8 @@
       "webhook",
       "runtime",
       "backend",
+      "records",
+      "device-view",
       "server",
       "server-process",
       "server-types",

@@ -2,10 +2,14 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Store } from '../src/store.js';
+import { Store, writePrivate } from '../src/store.js';
 import { selectTarget } from '../src/session-target.js';
 import { PushService } from '../src/push.js';
-import { parseWebhook } from '../src/webhook.js';
+import {
+  configuredWebhook,
+  configureWebhook,
+  parseWebhook,
+} from '../src/webhook.js';
 import type { Agent, HostContext } from '../src/types.js';
 
 const directories: string[] = [];
@@ -122,11 +126,7 @@ test('new events follow the saved main session, external session keys cannot rer
       authority: 'data_only',
       source_session: 'foreign-session',
     });
-    push.claimed(
-      f.agents.get(session)!,
-      message.message.source.rpcId,
-      turn,
-    );
+    push.claimed(f.agents.get(session)!, message.message.source.rpcId, turn);
     push.event(session, {
       type: 'turn/end',
       data: { turn, reason: { kind: 'completed' } },
@@ -139,8 +139,7 @@ test('new events follow the saved main session, external session keys cannot rer
     await selectTarget(f.ctx, f.store, 'session-b');
     await send('second', 'session-b', 2);
     expect(
-      (await push.deliver({ id: 'miloco-first', text: 'retry' }))
-        .sessionId,
+      (await push.deliver({ id: 'miloco-first', text: 'retry' })).sessionId,
     ).toBe('session-a');
     expect(f.messages.length).toBe(2);
     f.agents.delete('session-b');
@@ -270,5 +269,33 @@ test('malformed native webhook requests cannot be delivered or choose an IM dest
     })),
   ]) {
     expect(() => parseWebhook(value)).toThrow();
+  }
+});
+
+test('the panel reports only the saved webhook for the current data directory and profile', async () => {
+  const { root, store } = await fixture();
+  const home = join(root, 'home');
+  const settings = await store.update({ home, pushEnabled: true });
+  expect(await configuredWebhook(settings)).toBeNull();
+  const config = join(home, 'config.json');
+  await writePrivate(config, {});
+  const url = 'http://localhost:3080/plutocrown-miloco/webhook';
+  await configureWebhook(store, url);
+  expect(await configuredWebhook(await store.settings())).toBe(url);
+  const other = new Store(join(root, 'other'), { home });
+  expect(await configuredWebhook(await other.settings())).toBeNull();
+  for (const change of [
+    { platform: 'other' },
+    { webhook_url: url + '?secret=hidden' },
+  ]) {
+    await writePrivate(config, {
+      agent: {
+        platform: '',
+        webhook_url: url,
+        auth_bearer: settings.pushToken,
+        ...change,
+      },
+    });
+    expect(await configuredWebhook(settings)).toBeNull();
   }
 });

@@ -17,7 +17,7 @@ export function createTools(service: MilocoService): Tool[] {
     {
       name: 'miloco_cli',
       description:
-        '查询或控制米家设备，先加载 miloco-devices。使用真实 DID 和 spec，按 args 命令参数直接调用 HTTP 后端。',
+        '查询或控制米家设备、只读查询 Miloco 任务和规则触发历史，先加载 miloco-devices。使用真实 DID、spec 和规则 ID。',
       parameters: {
         type: 'object',
         properties: { args: { type: 'array', items: { type: 'string' } } },
@@ -99,7 +99,7 @@ export async function apply(ctx: HostContext): Promise<void> {
         name: skill,
         description:
           skill === 'miloco-devices'
-            ? '米家设备查询、属性与动作、手动场景。'
+            ? '米家设备查询、属性与动作、手动场景、Miloco 任务状态和规则触发历史。'
             : '米家真实自动化读取与既有规则受控更新。',
         source: '@plutocrown/dsh-miloco',
         path,

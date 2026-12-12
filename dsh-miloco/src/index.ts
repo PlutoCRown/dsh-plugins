@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { timingSafeEqual } from 'node:crypto';
 import { Store, stateDirectory } from './store.js';
+import { readDevices, readLogs, readTasks } from './records.js';
 import { createService, loadCreateUserMessage } from './runtime.js';
 import { PushService } from './push.js';
 import {
   WEBHOOK,
   configureWebhook,
+  configuredWebhook,
   parseWebhook,
   nativeResult,
 } from './webhook.js';
@@ -20,14 +22,15 @@ export const name = 'plutocrown-miloco';
 export const inject = ['connection', 'webServer', 'sessionController'];
 export const API = '/api/plutocrown-miloco/';
 export { WEBHOOK };
-function publicSettings(settings: Settings) {
+async function publicSettings(settings: Settings) {
   const { pushToken, ...publicValue } = settings;
-  return { ...publicValue, pushTokenSet: Boolean(pushToken) };
+  return {
+    ...publicValue,
+    pushTokenSet: Boolean(pushToken),
+    webhookUrl: await configuredWebhook(settings),
+  };
 }
-export function apply(
-  ctx: HostContext,
-  initial: Partial<Settings> = {},
-): void {
+export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
   const profile = ctx.get('profileContext');
   const directory = stateDirectory(profile);
   const store = new Store(directory, {
@@ -39,7 +42,8 @@ export function apply(
   const authorization = new Authorization(() => store.settings());
   let push: PushService | undefined;
   let loading: Promise<PushService> | undefined;
-  ctx.provide('plutocrownMiloco', createService(store));
+  const service = createService(store);
+  ctx.provide('plutocrownMiloco', service);
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) =>
     push?.claimed(agent, message.source?.rpcId, turn),
   );
@@ -47,13 +51,9 @@ export function apply(
     push?.event(String(session.id), event),
   );
   const pushService = () =>
-    (loading ??= loadCreateUserMessage(
-      profile?.dir,
-      profile?.installAnchor,
-    )
+    (loading ??= loadCreateUserMessage(profile?.dir, profile?.installAnchor)
       .then((createMessage) => {
-        if (lifetime.signal.aborted)
-          throw new Error('Miloco 插件已卸载。');
+        if (lifetime.signal.aborted) throw new Error('Miloco 插件已卸载。');
         return (push = new PushService(ctx, store, createMessage));
       })
       .catch((error) => {
@@ -90,9 +90,7 @@ export function apply(
     if (request.method === 'POST') {
       const text = await request.text();
       if (text.length > 16_384) throw new Error('设置内容过大。');
-      const value = z
-        .record(z.string(), z.unknown())
-        .parse(JSON.parse(text));
+      const value = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
       if (Object.hasOwn(value, 'targetSession'))
         throw new Error('请使用对话右上角的米家按钮设置主会话。');
       return publicSettings(await server.updateSettings(value));
@@ -125,6 +123,24 @@ export function apply(
   });
   const accountSignal = (request: Request) =>
     AbortSignal.any([request.signal, lifetime.signal]);
+  route('devices', ['GET'], async (request) => {
+    const signal = accountSignal(request);
+    const devices = await readDevices(service, signal);
+    return { devices, view: await server.deviceView() };
+  });
+  route('tasks', ['GET'], (request) =>
+    readTasks(service, accountSignal(request)),
+  );
+  route('logs', ['GET'], (request) => {
+    const params = new URL(request.url).searchParams;
+    if (params.size !== new Set(params.keys()).size)
+      throw new Error('日志参数重复。');
+    return readLogs(
+      service,
+      Object.fromEntries(params),
+      accountSignal(request),
+    );
+  });
   route('status', ['GET'], (request) =>
     authorization.status(accountSignal(request)),
   );
@@ -167,9 +183,7 @@ export function apply(
   const configure = async (request: Request) => {
     const text = await request.text();
     if (text.length > 16_384) throw new Error('配置内容过大。');
-    const input = z
-      .object({ webhookUrl: z.unknown() })
-      .parse(JSON.parse(text));
+    const input = z.object({ webhookUrl: z.unknown() }).parse(JSON.parse(text));
     return configureWebhook(store, input.webhookUrl);
   };
   route('webhook', ['POST'], configure);
@@ -177,6 +191,9 @@ export function apply(
     ctx.webServer.register({
       kind: 'exact',
       path: WEBHOOK,
+      // Miloco authenticates with its profile-specific bearer below, without
+      // a DSH browser session. All settings and data reads stay on connection.fetch.
+      auth: 'anonymous',
       async handler(req, res) {
         const reply = (status: number, value: unknown) => {
           if (res.destroyed) return;
@@ -194,12 +211,10 @@ export function apply(
         }
         try {
           const settings = await store.settings();
-          const presented = Buffer.from(
-            String(req.headers.authorization ?? '').replace(
-              /^Bearer /,
-              '',
-            ),
+          const bearer = /^Bearer ([a-f0-9]{64})$/i.exec(
+            req.headers.authorization ?? '',
           );
+          const presented = Buffer.from(bearer?.[1] ?? '');
           const expected = Buffer.from(settings.pushToken);
           if (!settings.pushEnabled) {
             reject(503, '推送已关闭。');
@@ -236,10 +251,7 @@ export function apply(
           const result = await (await pushService()).deliver(input.event);
           reply(200, nativeResult(result));
         } catch {
-          reject(
-            400,
-            '事件接收失败，请检查请求、目标会话和 Miloco 设置。',
-          );
+          reject(400, '事件接收失败，请检查请求、目标会话和 Miloco 设置。');
         }
       },
     }),

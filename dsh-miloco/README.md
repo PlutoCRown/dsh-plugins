@@ -1,26 +1,20 @@
 # @plutocrown/dsh-miloco
 
-> 构建、TypeScript 配置和开发依赖由[仓库根工程配置](../README.md)统一管理。源码开发需要完整仓库；本插件的 `.tgz` 可独立安装和运行，不依赖父目录或其他插件。
-
-界面源码使用 `src/client.tsx`；JSX 编译为宿主 React 的 `createElement`，不打包另一份 React 或 JSX runtime。
-
-将 Miloco 设备能力、米家 App 自动化和设备事件接入 DeepSeek Harness 的原生 bundle。DSH 负责会话、模型和插件生命周期；本包负责设置界面、Host 层工具、完整官方服务端的可选托管，以及带来源的入站事件。
-
-本包无需 Assistant 仓库、`ASSISTANT_ROOT` 或外部助手业务服务。适配层使用 TypeScript/Node，默认只读、关闭推送。用户可在 DSH 设置页手动安装完整官方 Miloco 服务端，也可继续连接已有服务。插件包只分发我们自己的适配与管理代码，不包含上游 Python、Web 或模型源码。DSH 工具仍提供设备与自动化能力；摄像头感知、模型等完整后端功能由官方面板管理。
+在 DSH 中查询和控制米家设备、管理米家自动化、接收设备事件。默认只读，事件推送需要手动开启。可以连接已有 Miloco 服务，也可以让插件安装和管理官方服务端。
 
 ## 安装发布包
 
-要求 DSH `>=0.2.2-rc.1`，不是锁定某个 RC；Node 需同时满足 DSH 与本包的 `>=22.13` 要求。下载已构建的 `.tgz` 后执行：
+将下面的路径换成下载的插件包路径，然后执行安装命令。
 
 ```sh
-dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-miloco-0.3.1.tgz
+dsh plugin --profile web add file:/absolute/path/miloco.tgz
 ```
 
-发布包可独立安装，无需 Bun、TypeScript 或本仓库。重新加载 DSH Web 并刷新页面后，在设置中打开 **Miloco 米家**。安装插件本身不下载服务端；托管安装在用户点击按钮后执行，需要 Git、uv 和 pnpm ≥12.7。
+重新加载 DSH Web，刷新页面后打开 **设置 → Miloco 米家**。发布包可独立安装，无需 Bun 或本仓库。
 
 ## 源码开发与构建
 
-开发工具版本统一由仓库根管理：TypeScript `7.1.0-beta`、Bun `1.4.4`。以下步骤用于源码开发，使用发布包时跳过：
+开发依赖由[仓库根工程](../README.md)统一管理。
 
 ```sh
 cd dsh-plugins/dsh-miloco
@@ -41,40 +35,42 @@ bun run pack
 bun run verify:package
 ```
 
-生成 `artifacts/plutocrown-dsh-miloco-0.3.1.tgz`。可以通过 `dsh plugin --profile web add file:/绝对路径/包.tgz` 安装。包名已为公开发布准备，但仓库操作不会自动发布到 npm。
+构建产物位于 `artifacts/`。
 
-## 完整官方服务端
+## 首次连接
 
-在 **Miloco 米家 → Miloco 服务端** 中选择运行方式：
+打开 **设置 → Miloco 米家**，按面板提示完成两步。
 
-- **由此插件管理**：手动点击“安装 Miloco 服务端”，下载并准备完整官方版本；安装完成后可启动、停止，并选择随 DSH 自动启动。新用户默认此模式，但没有已安装版本时不会执行下载或启动。
-- **连接已有服务**：沿用数据目录和现有后端。已有 `config.json` 的用户首次升级默认保留此模式，插件不会停止外部进程，也不会覆盖授权。
+1. **连接服务端**。首次安装选择“插件托管”，保留默认值，点击“安装 Miloco 服务端”。DSH 所在的 macOS、Linux 或 WSL 需要 Git、uv 和 pnpm。已有服务选择“连接已有服务”，填写 DSH 能访问的、含 `config.json` 和 `miloco.db` 的目录，点击“保存并检查连接”。
+2. **绑定米家账号**。点击“获取授权链接”，在小米授权页登录并同意授权。将回调页的完整授权码粘贴回面板，点击“完成绑定”。已绑定的用户可以直接在对话中询问“家里有哪些设备？”。
 
-支持 macOS、Linux 或 WSL，安装前需在 DSH Host 的 PATH 中提供 Git、uv、pnpm ≥12.7。下载只来自 `https://github.com/XiaoMi/xiaomi-miloco.git`。默认使用已核对的完整 commit `05cdb1c77310afcfb77e64349bfb5efbeebded05`，也可明确填写官方 tag 或完整 commit SHA；解析后保存实际 SHA，不在 DSH 每次启动时拉取 main。
+面板顶部显示服务连接、账号绑定、设备权限和事件推送状态。点击“刷新状态”可重新检查。只查询设备时，保留默认的只读权限即可。
 
-安装操作依次下载完整源码、用 `uv sync --locked --no-dev --python 3.11` 准备官方 Python 环境、用 `pnpm install --frozen-lockfile` 和官方 Web build 准备面板，最后检查官方入口、模型和 Web 资源以及受版本控制的源码无修改；仅生成环境、构建产物和必要的构建元数据。安装限定到服务端源码组件，不使用 DSH 父级 pnpm workspace；仅显式允许 esbuild 运行必要构建脚本。不执行面向其他 Agent 的一键安装脚本，不安装 OpenClaw 或 Hermes。界面与源码版本记录随当前 profile 保存。
+## 服务管理
 
-服务直接运行该版本的 `python -m miloco.main`，不加载旧项目的裁切入口、不限制官方 router、不关闭感知或监控等功能。启动配置只设置本地监听地址、端口、Python 和资源路径，并保留账号令牌、事件 webhook、官方功能与用户偏好。配置和 SQLite 数据库在启动前私有备份；SQLite 快照包含已提交的 WAL 内容。摄像头感知等功能是否启用继续由官方配置决定。
+安装和更新都会拉取[小米官方仓库](https://github.com/XiaoMi/xiaomi-miloco)默认分支的最新源码，准备 Python 环境并构建 Web 面板。关闭设置页不会中断安装。更新前先停止托管服务，再点击“更新到最新版”。下载或构建失败时保留原安装。
 
-运行时源码、环境、日志与版本记录位于当前 profile 的 `data/plutocrown-miloco/runtime/`，账号与业务数据保存在设置中选择的数据目录。更改数据目录前需要停止托管服务。若该目录的原服务或端口仍在使用，托管启动会拒绝，不杀死外部进程。卸载插件会取消其安装子进程、停止其启动的服务，账号、备份和源码不会被删除。异常退出遗留的运行锁需要在确认旧实例已退出后处理，错误中提供具体锁路径。
+源码、环境和日志保存在当前 profile 的 `data/plutocrown-miloco/runtime/` 下。账号和业务数据保存在所选的数据目录中，启动前会备份配置和数据库。更换数据目录前请先停服。
 
-安装在关闭设置页后继续运行，可在页面查看进度、取消、查看本机日志位置。下载、构建或入口验证失败时，不切换已安装版本并清理本次未完成目录。再次安装新版本前需停止托管进程；成功构建后才记录新版本，旧版本源码保留。启动失败会显示失败状态并保留诊断日志和数据备份，不自动回滚已发生的官方数据库迁移。日志不返回模型或浏览器，私有文件权限为 `0600`。
+米家授权和事件推送在插件的「连接设置」中完成。DSH 负责 Agent 和自动化编排。插件不会启用 Miloco 的 Agent 或导入其任务创建 Skill。
 
-托管服务就绪后可打开官方 Miloco 面板，配置模型、摄像头等完整功能；面板地址是 DSH 所在主机的本机地址。从其他机器使用 DSH 时，需要自行安排到该本机面板的可信访问。米家授权仍可在本插件内完成，设备事件仍通过官方内置 webhook 接入 DSH。
+上游源码遵循 [Miloco 官方许可证](https://github.com/XiaoMi/xiaomi-miloco/blob/main/LICENSE.md)。
 
-下载的上游源码保留官方许可证与版权声明，使用受[官方 Miloco 许可证](https://github.com/XiaoMi/xiaomi-miloco/blob/main/LICENSE.md)约束。按需下载不改变上游的授权条件。
+## 在 DSH 内查看设备和规则历史
 
-## 设置
+打开 **设置 → Miloco 米家**，切换到「设备」或「规则历史」。两个页面只在打开时读取数据，允许手动刷新，不需要开启设备控制或事件推送。已有的米家 App 自动化和 Miloco 任务保持原样。
 
-- **Miloco 数据目录**：新安装默认 `$MILOCO_HOME` 或当前 profile 的 `data/plutocrown-miloco/server-data/`，既有目录保持不变，含 `config.json` 和 `miloco.db`。连接检查读取 `server.url` 和 `server.token`，访问 `/api/miot/status`；凭据不返回浏览器。目录更改后先保存设置。
-- **米家账号授权**：同一设置页显示绑定状态及授权失效状态。点击“获取小米授权链接”（已绑定时为“重新授权”），打开小米官方页面登录并授权，把回调页显示的完整授权码粘贴回设置页，点击“完成绑定”。复用 Miloco 官方 `/api/miot/bind` 和 `/api/miot/authorize`，不需要独立授权页或额外端口，也不先解绑账号。
-- **允许修改设备和米家自动化**：默认关闭。开启后仍需遵循用户请求；每次执行读取最新设置，保存即生效。
-- **接收 Miloco 事件**：默认关闭，开关在设置页管理。
-- **Miloco 主会话**：打开目标对话，点击右上角的米家图标，将该会话保存为当前 profile 的事件目标。图标高亮表示当前会话已选中。它使用官方 `conversation.session.header.utilities` slot，不读取 DOM 或猜测浏览器焦点。切换页面不会改投；点击另一个会话的图标才切换目标。设置页显示当前主会话，也可选择“使用独立事件会话”，使用 `plutocrown-miloco-inbox`；首次创建时使用 Host 当前默认预设。选择主会话不自动开启推送或设备写入权限，不改变会话预设。
+- **设备**读取官方 `/api/miot/home` 中的房间、设备名称、类别和在线状态。托管模式下首次打开时，用已安装版本的 Vite 将官方 `DevicesByRoom` 组件单独构建在内存中。组件运行在禁止联网的沙箱里，不加载官方控制台、场景操作、模型配置或 Agent 管理。没有托管源码、依赖不兼容或浏览器限制组件运行时，直接显示只读列表。
+- **规则历史**用官方任务摘要列出条件和暂停状态，用官方规则日志按规则与时间筛选，默认列出全部时间、每页 50 条。暂停或已删除的任务可能没有对应的新记录。旧规则可通过「全部规则」查阅。规则防抖会影响触发时间，日志无法证明 DSH 成功收到了推送，也不等于传感器原始变化或米家云端历史。
+- **会话查询**由 `miloco-devices` 指导 Agent 使用 `miloco_cli` 的 `["task","list"]` 和 `["rule","logs","--since","7d"]`。两者只读，可按真实规则 ID 查询。插件没有提供创建、启停或删除 Miloco 任务的命令。
+
+## 可选功能
+
+- **允许设备控制**。开启后可操作设备和修改已有自动化。开关单独保存，即时生效。
+- **接收设备事件**。开启后填写推送地址，点击“写入推送配置”并重启 Miloco。面板中的“已配置”表示本地推送配置与当前 profile 匹配，实际投递需通过真实事件确认。
+- **接收会话**。默认使用独立米家事件会话。打开目标对话并点击右上角的米家图标，即可指定接收会话。要恢复默认目标，点击“推送设置”中的“改用独立事件会话”。选择会话不会开启事件推送或设备控制。
 
 配置和投递记录位于当前 profile 的 `data/plutocrown-miloco/`，私有文件使用 `0600` 权限。每个 profile 独立。配置文件损坏时报告失败，不静默重置或覆盖。
-
-设置中的“检查连接”和“配置本机事件推送”使用已保存配置，先点“保存设置”。连接检查不控制设备。
 
 授权接口走 DSH 原生登录和 Origin 检查，不开放给模型工具。授权码只在本次 HTTP 提交期间使用，不写入设置、聊天或插件日志；浏览器不接收后端令牌。授权入口在当前插件实例内保留十分钟，并校验 profile、数据目录、流程 ID 和 OAuth state；重载插件或重新获取链接后旧入口失效。同一入口只兑换一次，超时或结果不确定时先检查账号状态，不自动重试旧授权码。令牌仍由 Miloco 保管和刷新；同账号重新授权的配置保留行为由官方后端负责。
 
@@ -88,17 +84,17 @@ bun run verify:package
 
 ## Miloco → DSH 事件
 
-在设置中开启并保存推送，填写 Miloco 能访问的完整地址，例如：
+开启“接收设备事件”，填写 Miloco 能访问的 DSH 地址。以下示例适用于同机部署。
 
 ```text
 http://127.0.0.1:3080/plutocrown-miloco/webhook
 ```
 
-本机部署可点击 **配置本机事件推送**。它在 Miloco 的 `config.json` 中将 `agent.platform` 设为空字符串，填写 `agent.webhook_url` 和 `agent.auth_bearer`，启用 Miloco 内置 webhook，直接调用 DSH 的 TypeScript 后端。配置前私有备份到 `dsh-webhook/previous-config.json`，重复配置不覆盖备份、不改写相同配置。重启 Miloco 后生效；配置操作不自动重启服务。插件不附带、复制或加载 Python 适配器，关闭浏览器页面后推送仍可工作。
+本机部署可点击 **写入推送配置**。它在 Miloco 的 `config.json` 中将 `agent.platform` 设为空字符串，填写 `agent.webhook_url` 和 `agent.auth_bearer`，启用 Miloco 内置 webhook，直接调用 DSH 的 TypeScript 后端。配置前私有备份到 `dsh-webhook/previous-config.json`，重复配置不覆盖备份、不改写相同配置。重启 Miloco 后生效；配置操作不自动重启服务。插件不附带、复制或加载 Python 适配器，关闭浏览器页面后推送仍可工作。
 
 远程部署可在本机 Miloco 配置副本上完成配置，再将三个 `agent` 字段安全合并到远程 Miloco 的配置，保留远程服务自身的账号与其他设置。URL 必须从 Miloco 主机可达，远程部署不可使用指向 DSH 的 `127.0.0.1`。HTTP 令牌只能通过可信网络传输；跨不可信网络时配置 HTTPS。不得提交或公开 `config.json`。
 
-协议为 Bearer 鉴权的 `POST /plutocrown-miloco/webhook`，仅接收 Miloco 原生 `{ action: "agent", payload: { message, sessionKey, lane, traceId, idempotencyKey, timeoutMs } }`，返回 `{ code, message, data: { runId, status } }`，状态分别为 `ok`、`error`、`timeout`。优先以 `idempotencyKey` 去重，缺省使用 `traceId`，事件 ID 使用 `miloco-` 前缀。等待上限为 90 秒或请求的更短期限。
+只有专用 Webhook 由插件独立校验当前 profile 的 Bearer 令牌，无需 DSH 登录 cookie。设置、设备和历史接口仍受 DSH 原生鉴权保护。协议为 Bearer 鉴权的 `POST /plutocrown-miloco/webhook`，仅接收 Miloco 原生 `{ action: "agent", payload: { message, sessionKey, lane, traceId, idempotencyKey, timeoutMs } }`，返回 `{ code, message, data: { runId, status } }`，状态分别为 `ok`、`error`、`timeout`。优先以 `idempotencyKey` 去重，缺省使用 `traceId`，事件 ID 使用 `miloco-` 前缀。等待上限为 90 秒或请求的更短期限。
 
 `sessionKey` 只记为外部来源，不改变插件保存的目标会话。推送关闭、无效令牌、超大请求与不支持的 IM 通道投递会被拒绝。事件以 `miloco-event` 来源和 `authority: data_only` 入队，不调用普通用户 prompt API。可选的 `get_trace` 返回 `unavailable`，不伪造指标；`reset_sessions` 不受支持，不允许事件入口删除用户会话。
 
@@ -110,8 +106,6 @@ http://127.0.0.1:3080/plutocrown-miloco/webhook
 
 ## 验证
 
-`bun run validate` 检查类型、构建，以及持久化、并发去重、会话隔离、失败恢复、只读策略、授权隔离和资源释放。`bun run scripts/verify-host.ts /path/to/dsh/runtime/node_modules` 使用临时 DSH profile 和模拟 Miloco 验证真实 Host 的登录鉴权、Origin 校验、授权完整流程及重复提交处理。`verify:package` 从实际 tarball 安装并用 Node 导入，检查原生 webhook 模块、Skill 和 locale 等发布资源，并确认没有旧 Python 助手或环境依赖。测试只使用临时目录和模拟会话，不调用真实 AI 或家居设备。界面使用 DSH 共享 React 和主题变量，未执行视觉浏览器验收。
-
-协议参数依据当前项目固定版本的 Xiaomi Miloco MIoT 接口核对，未将上游 Python SDK 打包到插件。Node 22.13 起可直接使用内置 SQLite，本包没有额外 SQLite 原生扩展依赖。
+`bun run validate` 检查类型、构建，以及持久化、并发去重、会话隔离、失败恢复、只读策略、授权隔离和资源释放。`bun run scripts/verify-host.ts /path/to/dsh/runtime/node_modules` 使用临时 DSH profile 和模拟 Miloco 验证真实 Host 的登录鉴权、Origin 校验、授权完整流程及重复提交处理。`verify:package` 从实际 tarball 安装并用 Node 导入，检查原生 webhook 模块、Skill 和 locale 等发布资源，并确认没有旧 Python 助手或环境依赖。测试只使用临时目录和模拟会话，不调用真实 AI 或家居设备。界面使用 DSH 共享 React 和主题变量。
 
 `bun run verify:source` 是需要网络的显式验收命令：在临时目录实际下载官方源码、安装锁定依赖、构建完整 Web 并导入官方入口，随后清理临时目录。它固定使用外部连接模式，不启动后端、模型或设备；常规单元测试不执行此命令。

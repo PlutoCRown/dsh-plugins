@@ -5,33 +5,25 @@ import zh from '../locale/zh.json' with { type: 'json' };
 import en from '../locale/en.json' with { type: 'json' };
 import * as React from 'react';
 import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives';
-import { ServerPanel } from './server-panel.js';
+import { SettingsPanel } from './settings-panel.js';
 import type { ClientContext } from './client-types.js';
-import type {
-  AccountStatus,
-  AuthorizationFlow,
-  Settings,
-  TargetSelection,
-} from './types.js';
-type PublicSettings = Omit<Settings, 'pushToken'> & {
-  pushTokenSet: boolean;
-};
+import type { TargetSelection } from './types.js';
 
 const NS = 'plutocrown.miloco';
 
 export const inject = ['slots', 'locale'];
 
 function SettingsIcon({ size }: { size: number }) {
-  return (
-    <MilocoSettingsGlyph width={size} height={size} />
-  );
+  return <MilocoSettingsGlyph width={size} height={size} />;
 }
 
 export function apply(ctx: ClientContext) {
-  ctx.effect(() => ctx.locale.register(NS, {
-    zh: zh.ui,
-    en: en.ui satisfies Record<keyof typeof zh.ui, string>,
-  }));
+  ctx.effect(() =>
+    ctx.locale.register(NS, {
+      zh: zh.ui,
+      en: en.ui satisfies Record<keyof typeof zh.ui, string>,
+    }),
+  );
   const t = ctx.locale.bind(NS);
   const request = async <T,>(
     path: string,
@@ -169,318 +161,15 @@ export function apply(ctx: ClientContext) {
   }
   function Panel() {
     const target = React.useSyncExternalStore(subscribe, snapshot);
-    const [settings, setSettings] = React.useState<PublicSettings | null>(null);
-    const [busy, setBusy] = React.useState(false);
-    const [notice, setNotice] = React.useState('');
-    const [error, setError] = React.useState('');
-    const [account, setAccount] = React.useState<AccountStatus | null>(null);
-    const [flow, setFlow] = React.useState<AuthorizationFlow | null>(null);
-    const [payload, setPayload] = React.useState('');
-    const savedHome = React.useRef('');
-    const [webhook, setWebhook] = React.useState(
-      `${window.location.origin}/plutocrown-miloco/webhook`,
-    );
-    const controller = React.useRef<AbortController | null>(null);
-    const run = async (action: (signal: AbortSignal) => Promise<void>) => {
-      controller.current?.abort();
-      const abort = new AbortController();
-      controller.current = abort;
-      setBusy(true);
-      setError('');
-      setNotice('');
-      try {
-        await action(abort.signal);
-      } catch (e) {
-        if (!abort.signal.aborted)
-          setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (!abort.signal.aborted) setBusy(false);
-      }
-    };
-    const checkAccount = async (signal: AbortSignal) => {
-      const status = await request<AccountStatus>('status', undefined, signal);
-      setAccount(status);
-      return status;
-    };
-    const load = () =>
-      run(async (signal) => {
-        const observed = revision;
-        const value = await request<PublicSettings>(
-          'settings',
-          undefined,
-          signal,
-        );
-        savedHome.current = value.home;
-        setSettings(value);
-        if (observed === revision) publish(value);
-        await checkAccount(signal);
-      });
-    React.useEffect(() => {
-      void load();
-      return () => controller.current?.abort();
-    }, []);
-    const textField = (key: 'home', label: string) => (
-      <label className="pcm-field">
-        {t(label)}
-        <input
-          type="text"
-          value={settings?.[key] ?? ''}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-            setSettings(
-              (value) => value && { ...value, [key]: event.target.value },
-            );
-            if (key === 'home') {
-              setFlow(null);
-              setPayload('');
-              setAccount(null);
-            }
-          }}
-        />
-      </label>
-    );
-    const toggle = (
-      key: 'readOnly' | 'pushEnabled',
-      label: string,
-      inverse = false,
-    ) => (
-      <label className="pcm-toggle">
-        <input
-          type="checkbox"
-          checked={inverse ? !settings?.[key] : Boolean(settings?.[key])}
-          onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
-            setSettings(
-              (value) =>
-                value && {
-                  ...value,
-                  [key]: inverse ? !event.target.checked : event.target.checked,
-                },
-            )
-          }
-        />
-        {t(label)}
-      </label>
-    );
-    const homeChanged = settings?.home !== savedHome.current;
-    const startAuthorization = () =>
-      run(async (signal) => {
-        setFlow(null);
-        setPayload('');
-        setFlow(await request<AuthorizationFlow>('auth/start', {}, signal));
-        setNotice(t('authReady'));
-      });
-    const finishAuthorization = () =>
-      run(async (signal) => {
-        if (!flow) return;
-        const submission = { flowId: flow.id, payload };
-        setPayload('');
-        setFlow(null);
-        const result = await request<AccountStatus>(
-          'auth/finish',
-          submission,
-          signal,
-        );
-        setAccount(result);
-        setNotice(
-          t(
-            result.bound && result.authState !== 'degraded'
-              ? 'authorized'
-              : 'authSubmitted',
-          ),
-        );
-      });
     return (
-      <div className="pcm">
-        <h2>{t('title')}</h2>
-        <p>{t('subtitle')}</p>
-        <ServerPanel request={request} t={t} />
-        {!settings && (
-          <p role="status">
-            {busy ? t('loading') : <button onClick={load}>{t('retry')}</button>}
-          </p>
-        )}
-        {settings && (
-          <fieldset
-            disabled={busy}
-            className="pcm-fieldset"
-          >
-            <section className="pcm-card">
-              <h3>{t('connection')}</h3>
-              {textField('home', 'home')}
-              <p className="pcm-hint">{t('homeHint')}</p>
-              <p
-                role="status"
-                className={
-                  account &&
-                  (!account.connected || account.authState === 'degraded')
-                    ? 'pcm-error'
-                    : undefined
-                }
-              >{`${t('account')}：${account?.message ?? t('accountUnknown')}`}</p>
-              <div className="pcm-actions">
-                <button
-                  type="button"
-                  disabled={homeChanged}
-                  onClick={() =>
-                    void run(async (signal) => {
-                      await checkAccount(signal);
-                    })
-                  }
-                >
-                  {t('check')}
-                </button>
-                <button
-                  type="button"
-                  disabled={homeChanged}
-                  onClick={() => void startAuthorization()}
-                >
-                  {t(account?.bound ? 'reauthorize' : 'authorize')}
-                </button>
-              </div>
-              {flow && (
-                <div className="pcm-authorization">
-                  <p>
-                    <a
-                      href={flow.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      referrerPolicy="no-referrer"
-                    >
-                      {t('openAuthorization')}
-                    </a>
-                  </p>
-                  <p className="pcm-hint">{t('authHint')}</p>
-                  <label className="pcm-field">
-                    {t('authPayload')}
-                    <textarea
-                      value={payload}
-                      rows={4}
-                      maxLength={16384}
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder={t('authPlaceholder')}
-                      onChange={(
-                        event: React.ChangeEvent<HTMLTextAreaElement>,
-                      ) => setPayload(event.target.value)}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="pcm-primary"
-                    disabled={!payload.trim() || homeChanged}
-                    onClick={() => void finishAuthorization()}
-                  >
-                    {t('finishAuthorization')}
-                  </button>
-                </div>
-              )}
-            </section>
-            <section className="pcm-card">
-              <h3>{t('mode')}</h3>
-              {toggle('readOnly', 'allowWrites', true)}
-              <p className="pcm-hint">{t('modeHint')}</p>
-            </section>
-            <section className="pcm-card">
-              <h3>{t('push')}</h3>
-              {toggle('pushEnabled', 'enablePush')}
-              <label className="pcm-field">
-                {t('target')}
-                <input
-                  type="text"
-                  readOnly
-                  value={target?.targetSession || t('defaultTarget')}
-                />
-              </label>
-              <p className="pcm-hint">{t('targetHint')}</p>
-              <button
-                type="button"
-                disabled={!target?.targetSession}
-                onClick={() =>
-                  void run(async (signal) => {
-                    await setTarget('', signal);
-                  })
-                }
-              >
-                {t('clearTarget')}
-              </button>
-              <label className="pcm-field">
-                {t('webhook')}
-                <input
-                  type="url"
-                  value={webhook}
-                  onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
-                    setWebhook(event.target.value)
-                  }
-                />
-              </label>
-              <p className="pcm-hint">{t('adapterHint')}</p>
-              <button
-                type="button"
-                onClick={() =>
-                  void run(async (signal) => {
-                    const result = await request<{
-                      message?: string;
-                    }>('webhook', { webhookUrl: webhook }, signal);
-                    setNotice(result.message ?? '');
-                  })
-                }
-              >
-                {t('adapter')}
-              </button>
-            </section>
-            <div className="pcm-actions">
-              <button
-                type="button"
-                className="pcm-primary"
-                onClick={() =>
-                  void run(async (signal) => {
-                    const {
-                      pushTokenSet: _,
-                      targetSession: _targetSession,
-                      ...patch
-                    } = settings;
-                    const observed = revision;
-                    const value = await request<PublicSettings>(
-                      'settings',
-                      patch,
-                      signal,
-                    );
-                    if (savedHome.current !== value.home) {
-                      setFlow(null);
-                      setPayload('');
-                    }
-                    savedHome.current = value.home;
-                    setSettings(value);
-                    if (observed === revision) publish(value);
-                    else await refreshTarget(signal);
-                    setNotice(t('saved'));
-                    await checkAccount(signal);
-                  })
-                }
-              >
-                {t('save')}
-              </button>
-            </div>
-          </fieldset>
-        )}
-        {busy && settings && <p role="status">{t('busy')}</p>}
-        {error && (
-          <div className="pcm-notice pcm-error" role="alert">
-            {error}
-          </div>
-        )}
-        {notice && (
-          <div className="pcm-notice" role="status">
-            {notice}
-          </div>
-        )}
-        <section className="pcm-card">
-          <h3>{t('guide')}</h3>
-          <p>{t('guideText')}</p>
-        </section>
-      </div>
+      <SettingsPanel
+        t={t}
+        request={request}
+        target={target}
+        clearTarget={(signal) => setTarget('', signal)}
+        selectionRevision={() => revision}
+        publish={publish}
+      />
     );
   }
   ctx.effect(() => {

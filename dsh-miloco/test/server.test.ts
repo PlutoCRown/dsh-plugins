@@ -16,7 +16,7 @@ import { createServer } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { Store, writePrivate } from '../src/store.js';
 import { OfficialServer } from '../src/server.js';
-import { DEFAULT_REVISION, OFFICIAL_REPOSITORY } from '../src/server-types.js';
+import { OFFICIAL_REPOSITORY } from '../src/server-types.js';
 import {
   portOccupied,
   runCommand,
@@ -64,33 +64,28 @@ async function fixture(existing = false) {
     unrelated: 'keep',
   };
   if (existing) await writePrivate(join(home, 'config.json'), config);
-  const calls: { command: string; args: string[]; cwd: string }[] = [];
+  const calls: string[] = [];
   let fail = '',
-    hold = '',
-    downloads = 0;
+    hold = '';
   const run: RunCommand = async (command, args, options) => {
     options.signal.throwIfAborted();
-    calls.push({ command, args, cwd: options.cwd });
-    if (command === 'git' && args[0] === 'fetch') downloads++;
-    if (command === 'git' && args[0] === 'init')
-      await mkdir(args[1], { recursive: true });
-    if (command === 'git' && args[0] === 'checkout') {
+    calls.push(command);
+    if (command === 'git' && args[0] === 'clone') {
+      const source = args.at(-1)!;
+      if (args.at(-2) !== OFFICIAL_REPOSITORY || args.includes('--branch'))
+        throw new Error('Expected the default branch of the official repository');
       for (const path of [
-        'LICENSE.md',
-        'backend/uv.lock',
-        'backend/miloco/src/miloco/main.py',
-        'web/pnpm-lock.yaml',
         'web/dist/index.html',
         'web/dist/watch.html',
         'backend/.venv/bin/python',
         'backend/miloco/src/miloco/perception/models/det_4C.onnx',
       ]) {
-        const file = join(options.cwd, path);
+        const file = join(source, path);
         await mkdir(join(file, '..'), { recursive: true });
         await writeFile(file, 'offline fixture');
       }
       for (const path of ['web/dist/assets', 'web/dist/fonts'])
-        await mkdir(join(options.cwd, path), { recursive: true });
+        await mkdir(join(source, path), { recursive: true });
     }
     if (hold && command === hold)
       await new Promise<void>((_resolve, reject) =>
@@ -103,11 +98,6 @@ async function fixture(existing = false) {
         ),
       );
     if (fail && command === fail) throw new Error('fixture install failure');
-    return command === 'git' && args[0] === 'rev-parse'
-      ? DEFAULT_REVISION
-      : command === 'pnpm' && args[0] === '--version'
-        ? '12.21.0'
-        : '';
   };
   const mockSpawn: typeof spawn = ((
     _command: string,
@@ -147,7 +137,6 @@ server.listen(config.server.port,'127.0.0.1');process.on('SIGTERM',()=>server.cl
     hold: (value: string) => {
       hold = value;
     },
-    downloads: () => downloads,
   };
 }
 
@@ -172,37 +161,37 @@ test('plugin initialization never downloads, preserves existing backend data and
   expect((await fresh.server.status()).policy.port).toBe(1810);
 });
 
-test('explicit installation fetches official source, commits a verified version once and leaves account settings intact', async () => {
+test('install ignores a legacy pin, coalesces duplicate requests and leaves account settings intact', async () => {
   const f = await fixture(true);
+  const policy = { mode: 'external', autoStart: false, port: 1812 } as const;
+  await writePrivate(join(f.server.root, 'policy.json'), {
+    ...policy,
+    ref: 'v1.0.0',
+  });
+  expect((await f.server.status()).policy).toEqual(policy);
   await f.server.action('install');
   await f.server.action('install');
   const installed = await settled(f.server);
   expect(installed.phase).toBe('idle');
-  expect(installed.release?.revision).toBe(DEFAULT_REVISION);
-  expect(f.downloads()).toBe(1);
-  expect(
-    f.calls.some(
-      (call) =>
-        call.command === 'git' && call.args.includes(OFFICIAL_REPOSITORY),
-    ),
-  ).toBe(true);
+  expect(installed.installed).toBe(true);
   expect(
     JSON.parse(await readFile(join(f.home, 'config.json'), 'utf8')),
   ).toEqual(f.config);
   expect(
     (await stat(join(f.server.root, 'installation.json'))).mode & 0o777,
   ).toBe(0o600);
-  expect(await readdir(join(f.server.root, 'releases'))).toEqual([
-    installed.release!.id,
-  ]);
+  expect(await readdir(join(f.server.root, 'releases'))).toHaveLength(1);
 });
 
 test('failed or cancelled installation retains the active release and removes only the incomplete candidate', async () => {
   for (const outcome of ['failed', 'cancelled', 'cancelled-early'] as const) {
     const f = await fixture(true);
     await f.server.action('install');
-    const before = (await settled(f.server)).release!;
-    await f.server.configure({ ref: 'v2026.10.16' });
+    expect((await settled(f.server)).installed).toBe(true);
+    const record = join(f.server.root, 'installation.json');
+    const before = await readFile(record, 'utf8');
+    const releases = join(f.server.root, 'releases');
+    const directories = await readdir(releases);
     if (outcome === 'failed') f.fail('pnpm');
     else if (outcome === 'cancelled') f.hold('pnpm');
     await f.server.action('install');
@@ -218,8 +207,9 @@ test('failed or cancelled installation retains the active release and removes on
     }
     const status = await settled(f.server);
     expect(status.phase).toBe(outcome === 'failed' ? 'failed' : 'cancelled');
-    expect(status.release).toEqual(before);
-    expect(await readdir(join(f.server.root, 'releases'))).toEqual([before.id]);
+    expect(status.installed).toBe(true);
+    expect(await readFile(record, 'utf8')).toBe(before);
+    expect(await readdir(releases)).toEqual(directories);
     expect(
       JSON.parse(await readFile(join(f.home, 'config.json'), 'utf8')),
     ).toEqual(f.config);
@@ -267,16 +257,8 @@ test('managed official entry starts and stops as an owned process, retains featu
   ).toBe(f.config.server.token);
 });
 
-test('invalid source refs, missing installs, occupied external ports and damaged version records fail without touching external services', async () => {
+test('missing installs, occupied external ports and damaged installation records fail without touching external services', async () => {
   const f = await fixture(true);
-  for (const ref of [
-    'main',
-    '../escape',
-    '--upload-pack=evil',
-    'https://untrusted.test/source',
-  ])
-    await expect(f.server.configure({ ref })).rejects.toThrow();
-  expect(f.calls).toEqual([]);
   await f.server.configure({ mode: 'managed', autoStart: false });
   await f.server.action('start');
   expect((await settled(f.server)).phase).toBe('failed');
