@@ -32,7 +32,30 @@ export type ConnectionEvent = z.infer<typeof connectionSchema>;
 export const savedStateSchema = z.object({
   events: z.array(connectionSchema),
 });
+export const lanAddress = z
+  .ipv4()
+  .refine((ip) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip));
+export const helperSchema = z
+  .object({
+    id: z.uuid(),
+    address: lanAddress,
+    addresses: z.array(lanAddress),
+    url: z
+      .string()
+      .regex(/^http:\/\/[0-9.]+:\d{1,5}\/[a-f0-9]{48}\/adb-connect\.apk$/),
+    qr: z.string().startsWith('data:image/svg+xml;base64,'),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    expires_at: z.number(),
+  })
+  .refine(
+    (info) =>
+      info.url.startsWith('http://' + info.address + ':') &&
+      info.addresses.includes(info.address),
+  );
+export type HelperInfo = z.infer<typeof helperSchema>;
+
 export const pairingStatusSchema = z.object({
+  helper: helperSchema.optional(),
   adb_available: z.boolean(),
   adb_path: z.string().nullable(),
   picker_available: z.boolean(),

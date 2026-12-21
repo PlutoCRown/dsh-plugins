@@ -14,6 +14,7 @@ export interface Manifest {
     nodeEntries: string[];
     bundleHost?: boolean;
     clientEntry?: string;
+    buildAssets?: string;
     verifyClient?: string;
     tests?: boolean;
     packageChecks?: string;

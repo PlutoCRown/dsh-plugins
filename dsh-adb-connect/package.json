@@ -1,6 +1,6 @@
 {
   "name": "@plutocrown/dsh-adb-connect",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "ADB 二维码。将已验证的手机连接信息送入打开配对弹窗的会话。",
@@ -52,6 +52,7 @@
     ],
     "bundleHost": true,
     "clientEntry": "src/client-entry.ts",
+    "buildAssets": "scripts/build-android.ts",
     "verifyClient": "scripts/verify-client.ts"
   }
 }

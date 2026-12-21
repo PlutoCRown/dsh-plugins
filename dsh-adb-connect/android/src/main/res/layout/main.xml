@@ -1,0 +1,17 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp">
+        <TextView style="@style/Copy" android:text="@string/app_name" android:textColor="#285CB4" android:textStyle="bold"/>
+        <TextView style="@style/Copy" android:text="@string/app_title" android:textSize="30sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/status" style="@style/Copy" android:background="@drawable/status"
+            android:padding="16dp" android:textColor="#164888" android:accessibilityLiveRegion="polite"/>
+        <TextView style="@style/Copy" android:text="@string/app_intro"/>
+        <TextView style="@style/Copy" android:text="@string/app_guide"/>
+        <Button android:id="@+id/start" style="@style/Action" android:text="@string/app_start" android:backgroundTint="#214FA0" android:textColor="#FFFFFF"/>
+        <Button android:id="@+id/tile" style="@style/Action" android:text="@string/app_tile"/>
+        <TextView style="@style/Copy" android:text="@string/app_tile_help" android:textSize="14sp"/>
+        <TextView style="@style/Copy" android:text="@string/app_disclosure" android:textSize="14sp" android:textColor="#4A5A70"/>
+    </LinearLayout>
+</ScrollView>

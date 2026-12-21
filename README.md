@@ -4,7 +4,7 @@
 
 | 目录 | 版本 | 入口 | 功能 | 包名 | 相近项目 |
 | --- | --- | --- | --- | --- | --- |
-| [dsh-adb-connect](dsh-adb-connect/README.md) | 0.1.0 | `/adb-qr` | ADB 二维码配对与会话通知 | `@plutocrown/dsh-adb-connect` | [dsh-android-tool](https://github.com/TouMingQAQ/dsh-android-tool)（二维码配对）、[dsh-adb-ultimate](https://github.com/newborne/dsh-adb-ultimate)（配对码与设备管理） |
+| [dsh-adb-connect](dsh-adb-connect/README.md) | 0.2.2 | `/adb-qr` | ADB 配对、Android 快捷磁贴与局域网辅助连接 | `@plutocrown/dsh-adb-connect` | [dsh-android-tool](https://github.com/TouMingQAQ/dsh-android-tool)（二维码配对）、[dsh-adb-ultimate](https://github.com/newborne/dsh-adb-ultimate)（配对码与设备管理） |
 | [dsh-miloco](dsh-miloco/README.md) | 0.3.1 | 设置 → Miloco 米家 | 米家设备、自动化及事件接入 | `@plutocrown/dsh-miloco` | [dsh-miloco-bridge](https://github.com/exa160/dsh-miloco-bridge)、[mira_miloco](https://github.com/Stella-Mira/mira_miloco) |
 | [dsh-open-xiaoai](dsh-open-xiaoai/README.md) | 0.6.0 | 主会话页签与设置 → 小爱音箱 | 语音接管、原生播报、Breeze 与预制语音库 | `@plutocrown/dsh-open-xiaoai` | [Open-XiaoAI](https://github.com/idootop/open-xiaoai)（音箱端客户端） |
 | [dsh-plugin-classifier](dsh-plugin-classifier/README.md) | 0.2.2 | 会话页签 → 插件分类 | 查看当前会话预设与全局已启用插件的静态能力 | `@plutocrown/dsh-plugin-classifier` | [dsh-capability-menu](https://github.com/PKUfudawei/dsh-capability-menu)、[dsh-plugin-security-review](https://github.com/ateen18/dsh-plugin-security-review)、[dsh-community-plugins](https://github.com/HubaKing/dsh-community-plugins) |
@@ -16,6 +16,8 @@
 ## 开发
 
 本仓库插件尚未首次发布，不维护历史配置、旧数据格式或旧 Assistant 管理项目的兼容入口。首次发布前，配置与数据按当前版本设计；新增功能不引入旧字段转换、旧目录导入或历史版本迁移分支。
+
+构建 `dsh-adb-connect`（含全仓构建）还需要 JDK 21 和 Android SDK 37，详见[辅助应用构建说明](dsh-adb-connect/README.md#本地构建)。
 
 在本仓库根目录执行，使用 Bun `1.4.4` 和 Node `>=22.13`：
 

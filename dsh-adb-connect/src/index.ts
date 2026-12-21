@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
+import { lanAddress } from './schema.js';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -17,6 +19,7 @@ export const inject = ['connection', 'sessionController'];
 const API = '/api/adb-connect/';
 
 interface ProfileFacts {
+  installAnchor?: string;
   dir?: string;
   home?: string;
   name?: string;
@@ -52,18 +55,26 @@ export function stateDirectory(profile?: ProfileFacts): string {
 
 export async function loadCreateUserMessage(
   profileDir?: string,
+  installAnchor?: string,
 ): Promise<CreateUserMessage> {
-  const bases = [profileDir, process.env.ASSISTANT_RUNTIME_MODULES].filter(
-    (value): value is string => Boolean(value),
-  );
+  const bases = [
+    installAnchor,
+    ...[profileDir, process.env.ASSISTANT_RUNTIME_MODULES]
+      .filter((value): value is string => Boolean(value))
+      .map((dir) => resolve(dir, 'package.json')),
+  ];
+  const sdk = z.object({
+    createUserMessage: z.function({ input: [z.unknown()] }),
+  });
   const errors: string[] = [];
   for (const base of bases) {
+    if (!base) continue;
     try {
-      const require = createRequire(resolve(base, 'package.json'));
-      const loaded = (await import(
+      const require = createRequire(base);
+      const loaded = await import(
         pathToFileURL(require.resolve('@deepseek-ai/dsh-llm')).href
-      )) as { createUserMessage: CreateUserMessage };
-      return loaded.createUserMessage;
+      );
+      return sdk.parse(loaded).createUserMessage;
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }
@@ -80,16 +91,19 @@ function profileOf(ctx: HostContext): ProfileFacts | undefined {
 }
 
 const requestSchema = z.object({
-  session_id: z
-    .string()
-    .regex(/^[a-zA-Z0-9-]{1,100}$/, '无效的会话标识。'),
+  session_id: z.string().regex(/^[a-zA-Z0-9-]{1,100}$/, '无效的会话标识。'),
   id: z.string().default(''),
+  address: lanAddress.optional(),
+  download_only: z.boolean().default(false),
   path: z.unknown().optional(),
   message_mode: z.unknown().optional(),
 });
 export async function apply(ctx: HostContext): Promise<void> {
   const profile = profileOf(ctx);
-  const createUserMessage = await loadCreateUserMessage(profile?.dir);
+  const createUserMessage = await loadCreateUserMessage(
+    profile?.dir,
+    profile?.installAnchor,
+  );
   const pairing = new PhonePairing({
     directory: stateDirectory(profile),
     notify: (event: ConnectionEvent) =>
@@ -141,7 +155,18 @@ export async function apply(ctx: HostContext): Promise<void> {
     );
   };
   route('status', ['GET'], (data) => pairing.status(data.session_id));
-  route('start', ['POST'], (data) => pairing.start(data.session_id));
+  route('start', ['POST'], (data) => pairing.start(data.session_id, data.id));
+  route('helper', ['POST'], (data) =>
+    pairing.openHelper(
+      data.session_id,
+      randomUUID(),
+      data.address,
+      data.download_only,
+    ),
+  );
+  route('helper-close', ['POST'], (data) =>
+    pairing.closeHelper(data.session_id, data.id),
+  );
   route('cancel', ['POST'], (data) =>
     pairing.cancel(data.session_id, data.id),
   );

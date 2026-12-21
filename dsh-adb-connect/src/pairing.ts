@@ -19,7 +19,13 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { isIP } from 'node:net';
+import { z } from 'zod';
+import {
+  HelperServer,
+  lanAddresses,
+  serviceName,
+  type Report,
+} from './helper.js';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -53,12 +59,27 @@ export type Runner = (
   extra?: ExecuteOptions,
 ) => Promise<ExecuteResult>;
 
-export interface MdnsService {
-  name: string;
-  kind: string;
-  endpoint: string;
-  ip: string;
-}
+const serviceRecord = z
+  .object({
+    name: z.string().min(1),
+    kind: z.enum(['_adb-tls-pairing._tcp', '_adb-tls-connect._tcp']),
+    ip: z
+      .union([z.ipv4(), z.ipv6()])
+      .refine(
+        (ip) =>
+          !['0.0.0.0', '::'].includes(ip) &&
+          !/^2(?:2[4-9]|3\d)\./.test(ip) &&
+          !/^ff/i.test(ip),
+      ),
+    port: z
+      .string()
+      .regex(/^\d{1,5}$/)
+      .transform(Number)
+      .pipe(z.int().min(1).max(65535)),
+    endpoint: z.string(),
+  })
+  .transform(({ port: _port, ...service }) => service);
+export type MdnsService = z.infer<typeof serviceRecord>;
 
 export interface DeviceInfo {
   endpoint: string;
@@ -93,6 +114,7 @@ export interface PhonePairingOptions {
   directory: string;
   notify: (event: ConnectionEvent) => Promise<void>;
   runner?: Runner;
+  apk?: URL;
   clock?: () => number;
   wait?: (
     ms: number,
@@ -150,27 +172,18 @@ export function execute(
 
 export function mdnsServices(text: string): MdnsService[] {
   return text.split(/\r?\n/).flatMap((line) => {
-    const parts = line.trim().split(/\s+/);
-    if (parts.length !== 3) return [];
-    const [name, rawKind, endpoint] = parts;
-    if (!name || !rawKind || !endpoint) return [];
-    const kind = rawKind.replace(/\.$/, '');
-    if (!['_adb-tls-pairing._tcp', '_adb-tls-connect._tcp'].includes(kind))
-      return [];
-    const match = endpoint.match(/^(.*):(\d+)$/);
-    const ip = match?.[1]?.replace(/^\[|\]$/g, '');
-    const port = Number(match?.[2]);
-    if (
-      !ip ||
-      !isIP(ip) ||
-      !port ||
-      port > 65535 ||
-      ['0.0.0.0', '::'].includes(ip) ||
-      /^2(?:2[4-9]|3\d)\./.test(ip) ||
-      /^ff/i.test(ip)
-    )
-      return [];
-    return [{ name: name.replace(/\.$/, ''), kind, endpoint, ip }];
+    const match = /^(\S+)\s+(\S+)\s+((\[[^\]]+\]|[^\s\[\]]+):(\d+))$/.exec(
+      line.trim(),
+    );
+    if (!match) return [];
+    const parsed = serviceRecord.safeParse({
+      name: match[1].replace(/\.$/, ''),
+      kind: match[2].replace(/\.$/, ''),
+      endpoint: match[3],
+      ip: match[4].replace(/^\[|\]$/g, ''),
+      port: match[5],
+    });
+    return parsed.success ? [parsed.data] : [];
   });
 }
 
@@ -178,6 +191,7 @@ export class PhonePairing {
   readonly directory: string;
   private readonly notify: (event: ConnectionEvent) => Promise<void>;
   private readonly runner: Runner;
+  private readonly apk?: URL;
   private readonly clock: () => number;
   private readonly wait: (
     ms: number,
@@ -189,6 +203,15 @@ export class PhonePairing {
   private readonly controllers = new Map<string, AbortController>();
   readonly workers = new Set<Promise<void>>();
   private closed = false;
+  private helper?: {
+    owner: string;
+    server: HelperServer;
+    timer: ReturnType<typeof setTimeout>;
+  };
+  private readonly reports = new Map<
+    string,
+    { source: string; data: Report }
+  >();
   private readonly writes = new Map<string, Promise<void>>();
   private mutations: Promise<unknown> = Promise.resolve();
   adb: string | null = null;
@@ -200,6 +223,7 @@ export class PhonePairing {
     this.directory = options.directory;
     this.notify = options.notify;
     this.runner = options.runner ?? execute;
+    this.apk = options.apk;
     this.clock = options.clock ?? Date.now;
     this.wait = options.wait ?? pause;
     this.env = options.env ?? process.env;
@@ -272,10 +296,7 @@ export class PhonePairing {
         process.platform === 'win32' ? constants.F_OK : constants.X_OK,
       );
       const result = await this.runner(canonical, ['version']);
-      if (
-        result.code ||
-        !/Android Debug Bridge version/.test(result.output)
-      )
+      if (result.code || !/Android Debug Bridge version/.test(result.output))
         throw new Error('not adb');
       return canonical;
     } catch {
@@ -319,9 +340,7 @@ export class PhonePairing {
     this.adb = null;
   }
 
-  setPath(
-    path: unknown,
-  ): Promise<{ adb_path: string; adb_available: true }> {
+  setPath(path: unknown): Promise<{ adb_path: string; adb_available: true }> {
     return this.mutate(() => this.updatePath(path));
   }
 
@@ -363,6 +382,7 @@ export class PhonePairing {
   }
 
   private finish(session: PairingSession, state: PairingState): void {
+    this.reports.delete(session.id);
     session.state = state;
     session.secret = undefined;
     session.svg = undefined;
@@ -380,6 +400,10 @@ export class PhonePairing {
       ? (({ secret: _secret, svg: _svg, ...rest }) => rest)(session)
       : undefined;
     return {
+      helper:
+        this.helper?.owner === sessionId
+          ? this.helper.server.info
+          : undefined,
       adb_available: !!this.adb,
       adb_path: this.adb,
       picker_available: process.platform === 'darwin',
@@ -395,8 +419,94 @@ export class PhonePairing {
     };
   }
 
-  start(sessionId: string): Promise<PairingStatus> {
-    return this.mutate(() => this.createPairing(sessionId));
+  private stopHelper(): void {
+    const current = this.helper;
+    if (!current) return;
+    this.helper = undefined;
+    clearTimeout(current.timer);
+    current.server.close();
+    // An assisted QR contains this listener's port. Never leave it scannable after shutdown.
+    for (const session of this.sessions.values()) {
+      if (session.session_id === current.owner && session.state === 'waiting')
+        this.finish(session, 'cancelled');
+    }
+  }
+
+  closeHelper(owner: string, id: string) {
+    return this.mutate(async () => {
+      if (this.helper?.owner === owner && this.helper.server.info.id === id)
+        this.stopHelper();
+      return this.status(owner);
+    });
+  }
+
+  openHelper(
+    owner: string,
+    id: string,
+    address?: string,
+    downloadOnly = false,
+  ) {
+    return this.mutate(async () => {
+      await this.loading;
+      if (this.closed) throw new Error('手机连接插件正在退出。');
+      const current = [...this.sessions.values()].findLast((item) =>
+        activeStates.has(item.state),
+      );
+      this.expire(current);
+      if (
+        (this.helper && this.helper.owner !== owner) ||
+        (current &&
+          activeStates.has(current.state) &&
+          (current.session_id !== owner || current.state !== 'waiting'))
+      )
+        throw new Error('已有配对正在进行。');
+      const addresses = lanAddresses();
+      const server = await HelperServer.open(
+        id,
+        address ?? addresses[0],
+        addresses,
+        (source, data) => {
+          if (this.helper?.server !== server) return false;
+          const session = [...this.sessions.values()].find(
+            (item) => item.name === data.name && item.session_id === owner,
+          );
+          if (!session || !this.live(session) || this.reports.has(session.id))
+            return false;
+          this.reports.set(session.id, { source, data });
+          return true;
+        },
+        this.apk,
+      );
+      if (
+        this.closed ||
+        (current && ['pairing', 'connecting'].includes(current.state))
+      ) {
+        server.close();
+        throw new Error('配对状态已变更。');
+      }
+      this.stopHelper();
+      const timer = setTimeout(
+        () => {
+          if (this.helper?.server === server) this.stopHelper();
+        },
+        Math.max(0, server.info.expires_at - Date.now()),
+      );
+      timer.unref();
+      this.helper = { owner, server, timer };
+      if (current?.state === 'waiting') this.finish(current, 'cancelled');
+      return this.adb && !downloadOnly
+        ? this.createPairing(owner)
+        : this.status(owner);
+    });
+  }
+
+  start(sessionId: string, replaceId?: string): Promise<PairingStatus> {
+    return this.mutate(() => {
+      const previous = replaceId ? this.sessions.get(replaceId) : undefined;
+      if (previous?.session_id === sessionId && previous.state === 'waiting')
+        this.finish(previous, 'cancelled');
+      return this.createPairing(sessionId);
+    });
   }
 
   private async createPairing(sessionId: string): Promise<PairingStatus> {
@@ -412,20 +522,24 @@ export class PhonePairing {
     for (const session of this.sessions.values()) {
       this.expire(session);
       if (activeStates.has(session.state)) {
-        if (session.session_id === sessionId)
-          return this.status(sessionId);
+        if (session.session_id === sessionId) return this.status(sessionId);
         throw new Error('另一个会话正在配对，请先完成或取消。');
       }
     }
     const adb = this.adb;
     const id = randomBytes(16).toString('hex');
     const secret = randomBytes(24).toString('base64url');
-    const name = `studio-${randomBytes(8).toString('hex')}`;
+    const helper =
+      this.helper?.owner === sessionId ? this.helper.server : undefined;
+    const name = helper
+      ? serviceName(helper.info.address, helper.port)
+      : `studio-${randomBytes(8).toString('hex')}`;
     const svg = await renderQr(`WIFI:T:ADB;S:${name};P:${secret};;`, {
       type: 'svg',
       margin: 4,
       errorCorrectionLevel: 'M',
     });
+    if (this.closed) throw new Error('手机连接插件正在退出。');
     const session: PairingSession = {
       id,
       session_id: sessionId,
@@ -468,10 +582,7 @@ export class PhonePairing {
   async cancel(sessionId: string, id: string): Promise<PairingStatus> {
     await this.loading;
     const session = this.sessions.get(id);
-    if (
-      session?.session_id === sessionId &&
-      activeStates.has(session.state)
-    )
+    if (session?.session_id === sessionId && activeStates.has(session.state))
       this.finish(session, 'cancelled');
     return this.status(sessionId);
   }
@@ -487,9 +598,34 @@ export class PhonePairing {
   ): Promise<void> {
     const adb = (args: readonly string[], extra: ExecuteOptions = {}) =>
       this.runner(session.adb_path, args, { signal, ...extra });
-    const services = async () => {
-      const result = await adb(['mdns', 'services']);
-      if (result.code) throw new Error('mdns');
+    const services = async (pairedIp?: string): Promise<MdnsService[]> => {
+      const reported = this.reports.get(session.id);
+      if (reported && (!pairedIp || pairedIp === reported.source)) {
+        const { source: ip, data } = reported;
+        return [
+          {
+            name: data.name,
+            ip,
+            kind: '_adb-tls-pairing._tcp',
+            endpoint: ip + ':' + data.pair,
+          },
+          {
+            name: data.name,
+            ip,
+            kind: '_adb-tls-connect._tcp',
+            endpoint: ip + ':' + data.connect,
+          },
+        ];
+      }
+      const result = await adb(['mdns', 'services']).catch((error) => {
+        if (signal.aborted || this.helper?.owner !== session.session_id)
+          throw error;
+        return { code: 1, output: '' };
+      });
+      if (result.code !== 0) {
+        if (this.helper?.owner === session.session_id) return [];
+        throw new Error('mdns');
+      }
       return mdnsServices(result.output);
     };
     try {
@@ -497,8 +633,7 @@ export class PhonePairing {
       while (this.live(session) && !peer) {
         peer = (await services()).find(
           (row) =>
-            row.kind === '_adb-tls-pairing._tcp' &&
-            row.name === session.name,
+            row.kind === '_adb-tls-pairing._tcp' && row.name === session.name,
         );
         if (!peer) await this.wait(1000, undefined, { signal });
       }
@@ -515,9 +650,8 @@ export class PhonePairing {
         throw new Error('pairing');
       session.state = 'connecting';
       while (this.live(session)) {
-        const candidates = (await services()).filter(
-          (row) =>
-            row.kind === '_adb-tls-connect._tcp' && row.ip === peer.ip,
+        const candidates = (await services(peer.ip)).filter(
+          (row) => row.kind === '_adb-tls-connect._tcp' && row.ip === peer.ip,
         );
         for (const target of candidates) {
           if (!this.live(session)) return;
@@ -584,9 +718,10 @@ export class PhonePairing {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.stopHelper();
+    await this.mutations.catch(() => {});
     for (const session of this.sessions.values())
-      if (activeStates.has(session.state))
-        this.finish(session, 'cancelled');
+      if (activeStates.has(session.state)) this.finish(session, 'cancelled');
     await Promise.allSettled([...this.workers]);
   }
 }

@@ -13,12 +13,30 @@ DSH 斜杠命令 `/adb-qr`。弹窗生成两分钟有效的无线调试配对二
 要求 DSH `>=0.2.2-rc.1`，不是锁定某个 RC；Node 使用满足 DSH 要求的版本（本包声明 `>=22`）。下载已构建的 `.tgz` 后执行：
 
 ```sh
-dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-adb-connect-0.1.0.tgz
+dsh plugin --profile web add file:/absolute/path/plutocrown-dsh-adb-connect-0.2.2.tgz
 ```
 
 重新加载 DSH Web 并刷新页面后，使用 `/adb-qr`。发布包可独立安装，无需 Bun、TypeScript 或本仓库；配对功能需要本机可用的 Android Platform Tools（`adb`）。
 
+## 扫码后一直等待
+
+电脑收不到 mDNS 广播时，可通过手机本机发现服务，再单播回传端口。要求 Android 11 及以上、可信 Wi-Fi、双方可互访的私有 IPv4 地址。路由器隔离客户端、电脑防火墙阻止入站或手机本机 NSD 不可用时，这条路径仍可能失败。
+
+1. 打开 `/adb-qr`，已安装 ADB Connect Helper 的手机直接选择顶部「助手配对」。多网卡时选择手机能访问的电脑地址，确认已显示回传服务地址。
+2. 首次安装请点「无法连接？下载助手」，升级请在「助手配对」中点「下载或更新助手」。用手机相机扫下载码，或打开链接。APK 通过局域网 HTTP 提供，请使用可信网络，安装前可核对 SHA-256。安装后点「已安装，开始配对」生成两分钟有效的助手配对码。
+3. 打开 ADB Connect Helper，添加快捷设置磁贴。Android 11、12 可在快捷设置编辑页手动添加。Android 17 首次使用需要允许本地网络访问。
+4. 点按磁贴或应用内启动按钮，开始发现并打开「无线调试」。选择「使用二维码配对设备」，扫描电脑上的助手配对码。保持弹窗打开直到收到结果。遇到超时请重新生成二维码并重新启动磁贴。
+5. 端口发送后应用自动停止，也可再点磁贴停止。切回「普通配对」、关闭弹窗、卸载插件或十分钟超时会关闭辅助服务。切换模式会使旧配对码失效。
+
+长按磁贴只打开「无线调试」，不改变端口发现状态。助手使用系统无线调试磁贴的设置入口。部分系统只会打开开发者选项，此时手动点「无线调试」即可。助手不修改调试开关。
+
+如果系统已进入配对中，助手仍显示仅发现调试端口，请确认当前是助手配对码，且手机允许助手在后台访问本地网络。助手 1.1 起会区分普通扫码、配对服务解析失败、地址不匹配和过期回传。可以在助手中查看最后一次状态。
+
+辅助模式仍使用系统配对。服务名的 `studio-` 前缀后为十六进制编码的电脑 IPv4、监听端口和随机标识，按网络字节序排列。服务名是公开的发现信息。手机仅在两项 NSD 结果都对应本机同一 Wi-Fi 地址时发送端口。电脑按实际 TCP 来源、有效会话和服务名接收一次上报，不接受自报 IP。局域网监听器只提供随机路径的 APK 下载和端口上报，不提供 DSH 接口。配对密码不经回传端口，只有原生 ADB 配对成功、连接并验证为 `device` 后才通知会话。
+
 ## 本地构建
+
+从源码构建需要 JDK 21、Android SDK Platform 37（`platforms;android-37.0`）和 Build Tools 37，设置 `JAVA_HOME` 和 `ANDROID_HOME`。macOS 可自动使用 Android Studio 自带 JBR 和默认 SDK 目录。Gradle Wrapper 首次构建需要下载依赖。`bun run build` 会运行 Android 单测，构建精简的 Release APK 并放入 `dist/adb-connect.apk`，随后随插件打包。默认用开发机的 Android 调试证书签名，跨机器构建时可能需要卸载旧版后再安装。正式分发请设置 `ADB_CONNECT_KEYSTORE`、`ADB_CONNECT_STORE_PASSWORD`、`ADB_CONNECT_KEY_ALIAS`、`ADB_CONNECT_KEY_PASSWORD` 并持续使用同一签名。
 
 使用 Bun 安装依赖并构建。DSH 加载 `dist/`，不直接执行 TypeScript。
 Host 构建为 Node ESM；Client 的 `src/client-entry.ts` 用标准 import 引入宿主图标并导出

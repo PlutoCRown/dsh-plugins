@@ -10,6 +10,7 @@ export async function build(project: Project): Promise<void> {
     outdir = resolve(root, 'dist');
   await rm(outdir, { recursive: true, force: true });
   await mkdir(outdir, { recursive: true });
+  if (config.buildAssets) await run(['bun', config.buildAssets], root);
   async function compile(entry: string) {
     const result = await Bun.build({
       entrypoints: [resolve(root, `src/${entry}.ts`)],

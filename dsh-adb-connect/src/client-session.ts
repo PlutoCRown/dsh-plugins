@@ -20,6 +20,7 @@ export class PairingSession {
   private closed = false;
   private revision = 0;
   private ownedId?: string;
+  private helperId?: string;
   private cancelled = new Set<string>();
 
   constructor(
@@ -46,11 +47,11 @@ export class PairingSession {
     if (this.timer !== undefined) this.env.clearTimeout(this.timer);
     this.timer = undefined;
   }
-  private cancelOwned(id?: string): void {
+  private cancelOwned(id?: string, action = 'cancel'): void {
     if (!id || this.cancelled.has(id)) return;
     this.cancelled.add(id);
     void this.env
-      .fetch('api/adb-connect/cancel', {
+      .fetch('api/adb-connect/' + action, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_id: this.sessionId, id }),
@@ -69,7 +70,10 @@ export class PairingSession {
       `api/adb-connect/${action}${body ? '' : `?${query}`}`,
       {
         cache: 'no-store',
-        signal: this.controller.signal,
+        // A late helper response must be read so its private listener can be released.
+        ...(action === 'helper' || action === 'helper-close'
+          ? { keepalive: true }
+          : { signal: this.controller.signal }),
         ...(body
           ? {
               method: 'POST',
@@ -102,9 +106,7 @@ export class PairingSession {
       if (ticket === this.revision)
         this.update({
           error:
-            error instanceof Error
-              ? error.message
-              : '手机连接服务暂时不可用',
+            error instanceof Error ? error.message : '手机连接服务暂时不可用',
         });
     }
     if (!this.closed && ticket === this.revision && !this.snapshot.busy)
@@ -113,7 +115,14 @@ export class PairingSession {
       }, 1000);
   }
   async action(
-    name: 'start' | 'cancel' | 'path' | 'pick' | 'settings',
+    name:
+      | 'start'
+      | 'helper'
+      | 'helper-close'
+      | 'cancel'
+      | 'path'
+      | 'pick'
+      | 'settings',
     body: Record<string, unknown> = {},
   ): Promise<void> {
     if (this.closed || this.snapshot.busy) return;
@@ -122,7 +131,11 @@ export class PairingSession {
     this.update({ busy: true, error: '' });
     try {
       const result = await this.api(name, body);
-      if (name === 'start') {
+      if (name === 'helper' || name === 'helper-close') {
+        this.helperId = result.helper?.id;
+        if (this.closed) this.cancelOwned(this.helperId, 'helper-close');
+      }
+      if (name === 'start' || name === 'helper') {
         this.ownedId = result.session?.id;
         // A server may finish a start after the client has already closed.
         if (this.closed) this.cancelOwned(this.ownedId);
@@ -131,9 +144,7 @@ export class PairingSession {
     } catch (error) {
       this.update({
         error:
-          error instanceof Error
-            ? error.message
-            : '手机连接服务暂时不可用',
+          error instanceof Error ? error.message : '手机连接服务暂时不可用',
       });
     } finally {
       if (!this.closed) {
@@ -150,5 +161,6 @@ export class PairingSession {
     this.listeners.clear();
     // Never cancel an ID merely observed by polling or belonging to another dialog.
     this.cancelOwned(this.ownedId);
+    this.cancelOwned(this.helperId, 'helper-close');
   }
 }
