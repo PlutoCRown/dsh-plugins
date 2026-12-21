@@ -1,5 +1,9 @@
 import {
-  messageModeSchema,
+  devicesSchema,
+  type DeviceInfo,
+  type DeviceMessage,
+  type ListedDevice,
+  type MessageMode,
   settingsSchema,
   savedStateSchema,
   type SavedSettings,
@@ -8,7 +12,7 @@ import {
 } from './schema.js';
 export type { ConnectionEvent, PairingStatus } from './schema.js';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import {
   access,
   mkdir,
@@ -81,13 +85,31 @@ const serviceRecord = z
   .transform(({ port: _port, ...service }) => service);
 export type MdnsService = z.infer<typeof serviceRecord>;
 
-export interface DeviceInfo {
-  endpoint: string;
-  adb_path: string;
-  transport_state: 'device';
-  model?: string;
-  manufacturer?: string;
-  android?: string;
+const deviceRow = z
+  .string()
+  .trim()
+  .transform((line) => {
+    const [endpoint, state, ...details] = line.split(/\s+/);
+    const model = details
+      .find((field) => field.startsWith('model:'))
+      ?.slice(6);
+    return {
+      endpoint,
+      state,
+      ...(model ? { model: model.replaceAll('_', ' ') } : {}),
+    };
+  })
+  .pipe(devicesSchema.element.extend({ state: z.literal('device') }));
+
+export function onlineDevices(output: string): ListedDevice[] {
+  const devices = new Map<string, ListedDevice>();
+  for (const line of output.split(/\r?\n/)) {
+    const row = deviceRow.safeParse(line);
+    if (!row.success) continue;
+    const { endpoint, model } = row.data;
+    devices.set(endpoint, { endpoint, model });
+  }
+  return [...devices.values()];
 }
 
 export type PairingState =
@@ -105,6 +127,8 @@ export interface PairingSession {
   name: string;
   secret?: string;
   svg?: string;
+  callback?: { address: string; port: number };
+  mdns_unavailable?: boolean;
   state: PairingState;
   expires_at: number;
   adb_path: string;
@@ -112,7 +136,7 @@ export interface PairingSession {
 
 export interface PhonePairingOptions {
   directory: string;
-  notify: (event: ConnectionEvent) => Promise<void>;
+  notify: (event: DeviceMessage) => Promise<void>;
   runner?: Runner;
   apk?: URL;
   clock?: () => number;
@@ -189,7 +213,7 @@ export function mdnsServices(text: string): MdnsService[] {
 
 export class PhonePairing {
   readonly directory: string;
-  private readonly notify: (event: ConnectionEvent) => Promise<void>;
+  private readonly notify: (event: DeviceMessage) => Promise<void>;
   private readonly runner: Runner;
   private readonly apk?: URL;
   private readonly clock: () => number;
@@ -281,12 +305,8 @@ export class PhonePairing {
     return pending;
   }
 
-  private async validate(path: unknown): Promise<string> {
-    if (
-      typeof path !== 'string' ||
-      !isAbsolute(path) ||
-      !/^adb(?:\.exe)?$/i.test(basename(path))
-    )
+  private async validate(path: string): Promise<string> {
+    if (!isAbsolute(path) || !/^adb(?:\.exe)?$/i.test(basename(path)))
       throw new Error('请选择名为 adb（Windows 为 adb.exe）的绝对路径。');
     try {
       const canonical = await realpath(path);
@@ -296,7 +316,10 @@ export class PhonePairing {
         process.platform === 'win32' ? constants.F_OK : constants.X_OK,
       );
       const result = await this.runner(canonical, ['version']);
-      if (result.code || !/Android Debug Bridge version/.test(result.output))
+      if (
+        result.code !== 0 ||
+        !/Android Debug Bridge version/.test(result.output)
+      )
         throw new Error('not adb');
       return canonical;
     } catch {
@@ -340,30 +363,31 @@ export class PhonePairing {
     this.adb = null;
   }
 
-  setPath(path: unknown): Promise<{ adb_path: string; adb_available: true }> {
-    return this.mutate(() => this.updatePath(path));
+  setPath(path: string, owner?: string, replaceId?: string) {
+    return this.mutate(async () => {
+      await this.loading;
+      const adb = await this.validate(path);
+      const current = [...this.sessions.values()].find((item) =>
+        activeStates.has(item.state),
+      );
+      this.expire(current);
+      if (current && activeStates.has(current.state)) {
+        if (
+          current.state !== 'waiting' ||
+          current.session_id !== owner ||
+          current.id !== replaceId
+        )
+          throw new Error('请先取消正在进行的配对，再修改 ADB 路径。');
+        this.finish(current, 'cancelled');
+      }
+      const next = { ...this.settings, adb_path: adb };
+      await this.persist('settings', next);
+      this.settings = next;
+      this.adb = adb;
+    });
   }
 
-  private async updatePath(
-    path: unknown,
-  ): Promise<{ adb_path: string; adb_available: true }> {
-    await this.loading;
-    if (
-      [...this.sessions.values()].some((session) =>
-        activeStates.has(session.state),
-      )
-    )
-      throw new Error('请先取消正在进行的配对，再修改 ADB 路径。');
-    this.adb = await this.validate(
-      typeof path === 'string' ? path.trim() : path,
-    );
-    this.settings.adb_path = this.adb;
-    await this.persist('settings', this.settings);
-    return { adb_path: this.adb, adb_available: true };
-  }
-
-  async setMessageMode(value: unknown): Promise<void> {
-    const mode = messageModeSchema.parse(value);
+  async setMessageMode(mode: MessageMode): Promise<void> {
     return this.mutate(async () => {
       await this.loading;
       const next = { ...this.settings, message_mode: mode };
@@ -397,7 +421,8 @@ export class PhonePairing {
     );
     this.expire(session);
     const visible = session
-      ? (({ secret: _secret, svg: _svg, ...rest }) => rest)(session)
+      ? (({ secret: _secret, svg: _svg, callback: _callback, ...rest }) =>
+          rest)(session)
       : undefined;
     return {
       helper:
@@ -425,10 +450,10 @@ export class PhonePairing {
     this.helper = undefined;
     clearTimeout(current.timer);
     current.server.close();
-    // An assisted QR contains this listener's port. Never leave it scannable after shutdown.
+    // Discard pending callbacks without cancelling the shared QR or mDNS worker.
     for (const session of this.sessions.values()) {
       if (session.session_id === current.owner && session.state === 'waiting')
-        this.finish(session, 'cancelled');
+        this.reports.delete(session.id);
     }
   }
 
@@ -445,6 +470,7 @@ export class PhonePairing {
     id: string,
     address?: string,
     downloadOnly = false,
+    pairingId?: string,
   ) {
     return this.mutate(async () => {
       await this.loading;
@@ -460,27 +486,53 @@ export class PhonePairing {
           (current.session_id !== owner || current.state !== 'waiting'))
       )
         throw new Error('已有配对正在进行。');
+      const waiting = current?.state === 'waiting' ? current : undefined;
+      if (
+        (!waiting && !downloadOnly) ||
+        (pairingId && waiting?.id !== pairingId)
+      )
+        throw new Error('配对状态已变更，请重试。');
       const addresses = lanAddresses();
+      const target = waiting?.callback;
+      const bindAddress = address ?? target?.address ?? addresses[0];
+      const changingNetwork =
+        !!waiting && !!address && target?.address !== address;
+      if (waiting && !changingNetwork && !target)
+        throw new Error(
+          '此二维码未包含局域网地址，请连接 Wi-Fi 后重新生成。',
+        );
+      const existing = this.helper?.server;
+      if (
+        existing &&
+        existing.info.address === bindAddress &&
+        (!target || existing.port === target.port)
+      )
+        return this.status(owner);
       const server = await HelperServer.open(
         id,
-        address ?? addresses[0],
+        bindAddress,
         addresses,
         (source, data) => {
           if (this.helper?.server !== server) return false;
           const session = [...this.sessions.values()].find(
             (item) => item.name === data.name && item.session_id === owner,
           );
-          if (!session || !this.live(session) || this.reports.has(session.id))
+          if (
+            !session ||
+            !this.live(session) ||
+            session.callback?.port !== server.port ||
+            session.callback.address !== server.info.address ||
+            this.reports.has(session.id)
+          )
             return false;
           this.reports.set(session.id, { source, data });
           return true;
         },
         this.apk,
+        changingNetwork ? 0 : target?.port,
       );
-      if (
-        this.closed ||
-        (current && ['pairing', 'connecting'].includes(current.state))
-      ) {
+      this.expire(waiting);
+      if (this.closed || (waiting && waiting.state !== 'waiting')) {
         server.close();
         throw new Error('配对状态已变更。');
       }
@@ -493,10 +545,12 @@ export class PhonePairing {
       );
       timer.unref();
       this.helper = { owner, server, timer };
-      if (current?.state === 'waiting') this.finish(current, 'cancelled');
-      return this.adb && !downloadOnly
-        ? this.createPairing(owner)
-        : this.status(owner);
+      // Only an explicit network change invalidates an existing callback address.
+      if (changingNetwork && waiting) {
+        this.finish(waiting, 'cancelled');
+        return this.createPairing(owner);
+      }
+      return this.status(owner);
     });
   }
 
@@ -514,10 +568,7 @@ export class PhonePairing {
     if (this.closed) throw new Error('手机连接插件正在退出。');
     if (!this.adb) {
       await this.detect();
-      if (!this.adb)
-        throw new Error(
-          '没有找到 ADB，请安装 Platform-Tools 或选择 ADB 文件。',
-        );
+      if (!this.adb) return this.status(sessionId);
     }
     for (const session of this.sessions.values()) {
       this.expire(session);
@@ -531,8 +582,13 @@ export class PhonePairing {
     const secret = randomBytes(24).toString('base64url');
     const helper =
       this.helper?.owner === sessionId ? this.helper.server : undefined;
-    const name = helper
-      ? serviceName(helper.info.address, helper.port)
+    // Plan the callback without opening a socket. The assistant tab binds it later.
+    const address = helper?.info.address ?? lanAddresses()[0];
+    const callback = address
+      ? { address, port: helper?.port ?? randomInt(49152, 65536) }
+      : undefined;
+    const name = callback
+      ? serviceName(callback.address, callback.port)
       : `studio-${randomBytes(8).toString('hex')}`;
     const svg = await renderQr(`WIFI:T:ADB;S:${name};P:${secret};;`, {
       type: 'svg',
@@ -544,6 +600,7 @@ export class PhonePairing {
       id,
       session_id: sessionId,
       name,
+      callback,
       secret,
       svg,
       state: 'waiting',
@@ -592,6 +649,65 @@ export class PhonePairing {
     return !this.closed && activeStates.has(session.state);
   }
 
+  async devices(): Promise<ListedDevice[]> {
+    await this.loading;
+    if (!this.adb) return [];
+    const result = await this.runner(this.adb, ['devices', '-l']);
+    if (result.code !== 0) throw new Error('无法读取 ADB 设备列表。');
+    return onlineDevices(result.output);
+  }
+
+  async injectDevice(sessionId: string, endpoint: string): Promise<void> {
+    await this.loading;
+    const adb = this.adb;
+    if (
+      !adb ||
+      !(await this.devices()).some((item) => item.endpoint === endpoint)
+    )
+      throw new Error('设备已断开，请刷新设备列表。');
+    const device = await this.readDevice(adb, endpoint);
+    if (this.closed || adb !== this.adb)
+      throw new Error('ADB 配置已变更，请重试。');
+    await this.notify({
+      id: 'phone-' + randomBytes(16).toString('hex'),
+      session_id: sessionId,
+      message_mode: 'inject',
+      device,
+      observed_at: new Date(this.clock()).toISOString(),
+    });
+  }
+
+  private async readDevice(
+    adb: string,
+    endpoint: string,
+    signal?: AbortSignal,
+  ): Promise<DeviceInfo> {
+    const device: DeviceInfo = {
+      endpoint,
+      adb_path: adb,
+      transport_state: 'device',
+    };
+    for (const [label, prop] of [
+      ['model', 'ro.product.model'],
+      ['manufacturer', 'ro.product.manufacturer'],
+      ['android', 'ro.build.version.release'],
+    ] as const) {
+      signal?.throwIfAborted();
+      const result = await this.runner(
+        adb,
+        ['-s', endpoint, 'shell', 'getprop', prop],
+        { signal },
+      );
+      if (result.code === 0) device[label] = result.output.slice(0, 120);
+    }
+    const verified = await this.runner(adb, ['-s', endpoint, 'get-state'], {
+      signal,
+    });
+    if (verified.code !== 0 || verified.output !== 'device')
+      throw new Error('设备已断开，请刷新设备列表。');
+    return device;
+  }
+
   private async pair(
     session: PairingSession,
     signal: AbortSignal,
@@ -618,12 +734,12 @@ export class PhonePairing {
         ];
       }
       const result = await adb(['mdns', 'services']).catch((error) => {
-        if (signal.aborted || this.helper?.owner !== session.session_id)
-          throw error;
+        if (signal.aborted || !session.callback) throw error;
         return { code: 1, output: '' };
       });
-      if (result.code !== 0) {
-        if (this.helper?.owner === session.session_id) return [];
+      session.mdns_unavailable = result.code !== 0;
+      if (session.mdns_unavailable) {
+        if (session.callback) return [];
         throw new Error('mdns');
       }
       return mdnsServices(result.output);
@@ -657,30 +773,12 @@ export class PhonePairing {
           if (!this.live(session)) return;
           await adb(['connect', target.endpoint]);
           const state = await adb(['-s', target.endpoint, 'get-state']);
-          if (state.code || state.output !== 'device') continue;
-          const device: DeviceInfo = {
-            endpoint: target.endpoint,
-            adb_path: session.adb_path,
-            transport_state: 'device',
-          };
-          for (const [label, prop] of [
-            ['model', 'ro.product.model'],
-            ['manufacturer', 'ro.product.manufacturer'],
-            ['android', 'ro.build.version.release'],
-          ] as const) {
-            if (!this.live(session)) return;
-            const result = await adb([
-              '-s',
-              target.endpoint,
-              'shell',
-              'getprop',
-              prop,
-            ]);
-            device[label] = result.code ? '' : result.output.slice(0, 120);
-          }
-          const verified = await adb(['-s', target.endpoint, 'get-state']);
-          if (verified.code || verified.output !== 'device')
-            throw new Error('offline');
+          if (state.code !== 0 || state.output !== 'device') continue;
+          const device = await this.readDevice(
+            session.adb_path,
+            target.endpoint,
+            signal,
+          );
           if (!this.live(session)) return;
           const event: ConnectionEvent = {
             id: `phone-${session.id}`,
@@ -688,7 +786,10 @@ export class PhonePairing {
             message_mode: this.settings.message_mode,
             device,
             observed_at: new Date(this.clock()).toISOString(),
-            notification: 'dispatching',
+            notification:
+              this.settings.message_mode === 'none'
+                ? 'skipped'
+                : 'dispatching',
           };
           this.saved.events.push(event);
           this.saved.events = this.saved.events.slice(-32);
@@ -700,6 +801,7 @@ export class PhonePairing {
           }
           // Capture the exact session at QR creation; changing Web focus never reroutes it.
           this.finish(session, 'connected');
+          if (event.message_mode === 'none') return;
           try {
             await this.notify(structuredClone(event));
             event.notification = 'accepted';

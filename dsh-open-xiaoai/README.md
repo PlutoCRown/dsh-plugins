@@ -66,8 +66,8 @@ dsh plugin --profile web add /absolute/path/plutocrown-dsh-open-xiaoai-0.6.0.tgz
 
 | 工具 | 参数示例 | 行为 |
 | --- | --- | --- |
-| `xiaoai_say` | `{"text":"客厅灯关好啦。"}` | 原生 TTS，优先用于回答问题、执行任务和确认结果 |
-| `breeze_tts` | `{"text":"早呀，该起床啦。"}` | 聊天、要求好听的声音、叫醒或提醒时合成并立即播报，不保存，不创建定时任务 |
+| `xiaoai_say` | `{"text":"客厅灯关好啦。"}` | 原生 TTS，低延迟，适合需要快速响应的简单任务或简短问答 |
+| `breeze_tts` | `{"text":"早呀，该起床啦。"}` | 合成情感语音并立即播报（不保存、不调度），适合长任务结果、闲聊陪伴、提醒等非快速响应需求 |
 | `voice_library` | `{"action":"save","text":"该起床啦。"}` | 静默合成并返回 ID，同一会话相同文本复用原 ID |
 | `voice_library` | `{"action":"list","query":"起床","offset":0}` | 按文字或完整 ID 查询，省略 query 列出全部，每页 20 条 |
 | `voice_play` | `{"id":"<查询返回的 ID>"}` | 直接播放预制音频，不请求 Breeze |
@@ -83,7 +83,7 @@ dsh plugin --profile web add /absolute/path/plutocrown-dsh-open-xiaoai-0.6.0.tgz
 
 ## 来源识别
 
-投递前记录 DSH 分配的消息 ID 和目标 Agent，在 `agent/pre-step` 中仅匹配本次收到的真实用户消息并附加来源提示，保留识别原文。模型按本轮意图选择声音。问题求解和任务执行优先快回，聊天（含普通闲聊和问候）优先用 Breeze。用户指定声音优先，“说话好听一点”从当句起使用 Breeze。普通输入默认安静。浏览器听写、复制来源标记或仿造 RPC 前缀均不会被判定为小爱语音。插件重载期间丢失内存标记的消息按普通输入处理。
+投递前记录 DSH 分配的消息 ID 和目标 Agent，在 `agent/pre-step` 中仅匹配本次收到的真实小爱语音消息并附加简短提示，引导模型优先语音输出并参考 `xiaoai-voice` Skill；非语音输入不注入额外上下文。浏览器听写、复制来源标记或仿造 RPC 前缀均不会被判定为小爱语音。插件重载期间丢失内存标记的消息按普通输入处理。
 
 ## 投递与会话隔离
 

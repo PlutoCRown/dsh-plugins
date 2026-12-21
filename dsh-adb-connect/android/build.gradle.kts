@@ -10,8 +10,8 @@ android {
         applicationId = "dev.dsh.adb"
         minSdk = 30
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     val signing = System.getenv("ADB_CONNECT_KEYSTORE")?.let { path ->

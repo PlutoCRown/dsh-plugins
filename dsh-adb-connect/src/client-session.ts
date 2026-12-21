@@ -1,11 +1,23 @@
 import type { ClientEnvironment } from './client-types.js';
 
 import { z } from 'zod';
-import { pairingStatusSchema, type PairingStatus } from './schema.js';
+import {
+  devicesSchema,
+  injectedSchema,
+  pairingStatusSchema,
+  type PairingStatus,
+} from './schema.js';
 export type { PairingStatus } from './schema.js';
+type Action =
+  | 'start'
+  | 'helper'
+  | 'helper-close'
+  | 'path'
+  | 'pick'
+  | 'settings';
 export interface PairingSnapshot {
   status?: PairingStatus;
-  busy: boolean;
+  pending?: Action;
   error: string;
   now: number;
 }
@@ -19,6 +31,7 @@ export class PairingSession {
   private timer?: number;
   private closed = false;
   private revision = 0;
+  private pollError = false;
   private ownedId?: string;
   private helperId?: string;
   private cancelled = new Set<string>();
@@ -26,9 +39,13 @@ export class PairingSession {
   constructor(
     readonly sessionId: string,
     private env: Transport,
+    private t: (
+      key: string,
+      values?: Record<string, string | number>,
+    ) => string,
   ) {
     this.controller = new env.AbortController();
-    this.snapshot = { busy: false, error: '', now: env.now() };
+    this.snapshot = { error: '', now: env.now() };
   }
   subscribe(listener: (snapshot: PairingSnapshot) => void): () => void {
     if (this.closed) return () => {};
@@ -59,10 +76,11 @@ export class PairingSession {
       })
       .catch(() => {});
   }
-  private async api(
+  private async api<T>(
     action: string,
+    schema: z.ZodType<T>,
     body?: Record<string, unknown>,
-  ): Promise<PairingStatus> {
+  ): Promise<T> {
     const query = new this.env.URLSearchParams({
       session_id: this.sessionId,
     });
@@ -86,51 +104,61 @@ export class PairingSession {
           : {}),
       },
     );
-    const value: unknown = await response.json();
+    const info = { action, status: response.status };
+    if (response.status === 404)
+      throw new Error(this.t('routeMissing', info));
+    const value: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const detail = z.object({ error: z.string() }).safeParse(value);
       throw new Error(
-        detail.success ? detail.data.error : '手机连接服务暂时不可用',
+        detail.success ? detail.data.error : this.t('requestFailed', info),
       );
     }
-    return pairingStatusSchema.parse(value);
+    const result = schema.safeParse(value);
+    if (!result.success) throw new Error(this.t('invalidResponse', info));
+    return result.data;
+  }
+  devices() {
+    return this.api('devices', devicesSchema);
+  }
+  injectDevice(endpoint: string) {
+    return this.api('inject', injectedSchema, { endpoint });
   }
   async refresh(): Promise<void> {
-    if (this.closed || this.snapshot.busy) return;
+    if (this.closed || this.snapshot.pending) return;
     this.clearTimer();
     const ticket = this.revision;
     try {
-      const status = await this.api('status');
-      if (ticket === this.revision) this.update({ status });
+      const status = await this.api('status', pairingStatusSchema);
+      if (ticket === this.revision) {
+        this.update({ status, ...(this.pollError ? { error: '' } : {}) });
+        this.pollError = false;
+      }
     } catch (error) {
-      if (ticket === this.revision)
+      if (ticket === this.revision) {
+        this.pollError = true;
         this.update({
           error:
-            error instanceof Error ? error.message : '手机连接服务暂时不可用',
+            error instanceof Error ? error.message : this.t('unavailable'),
         });
+      }
     }
-    if (!this.closed && ticket === this.revision && !this.snapshot.busy)
+    if (!this.closed && ticket === this.revision && !this.snapshot.pending)
       this.timer = this.env.setTimeout(() => {
         void this.refresh();
       }, 1000);
   }
   async action(
-    name:
-      | 'start'
-      | 'helper'
-      | 'helper-close'
-      | 'cancel'
-      | 'path'
-      | 'pick'
-      | 'settings',
+    name: Action,
     body: Record<string, unknown> = {},
   ): Promise<void> {
-    if (this.closed || this.snapshot.busy) return;
+    if (this.closed || this.snapshot.pending) return;
     this.revision++;
+    this.pollError = false;
     this.clearTimer();
-    this.update({ busy: true, error: '' });
+    this.update({ pending: name, error: '' });
     try {
-      const result = await this.api(name, body);
+      const result = await this.api(name, pairingStatusSchema, body);
       if (name === 'helper' || name === 'helper-close') {
         this.helperId = result.helper?.id;
         if (this.closed) this.cancelOwned(this.helperId, 'helper-close');
@@ -140,15 +168,14 @@ export class PairingSession {
         // A server may finish a start after the client has already closed.
         if (this.closed) this.cancelOwned(this.ownedId);
       }
-      if (!this.closed) this.update({ status: await this.api('status') });
+      if (!this.closed) this.update({ status: result });
     } catch (error) {
       this.update({
-        error:
-          error instanceof Error ? error.message : '手机连接服务暂时不可用',
+        error: error instanceof Error ? error.message : this.t('unavailable'),
       });
     } finally {
       if (!this.closed) {
-        this.update({ busy: false });
+        this.update({ pending: undefined });
         void this.refresh();
       }
     }

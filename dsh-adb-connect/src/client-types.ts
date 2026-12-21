@@ -30,6 +30,7 @@ export interface AdbClientContext {
 
 export interface ClientResponse {
   ok: boolean;
+  status: number;
   json(): Promise<unknown>;
 }
 

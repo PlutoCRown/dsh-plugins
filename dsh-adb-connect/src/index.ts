@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { lanAddress } from './schema.js';
+import { endpointSchema, lanAddress, messageModeSchema } from './schema.js';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,7 +11,7 @@ import {
   type CreateUserMessage,
   type SessionController,
 } from './delivery.js';
-import { execute, PhonePairing, type ConnectionEvent } from './pairing.js';
+import { execute, PhonePairing } from './pairing.js';
 
 export const name = 'plutocrown-adb-connect';
 export const inject = ['connection', 'sessionController'];
@@ -95,29 +95,32 @@ const requestSchema = z.object({
   id: z.string().default(''),
   address: lanAddress.optional(),
   download_only: z.boolean().default(false),
-  path: z.unknown().optional(),
-  message_mode: z.unknown().optional(),
 });
 export async function apply(ctx: HostContext): Promise<void> {
   const profile = profileOf(ctx);
-  const createUserMessage = await loadCreateUserMessage(
-    profile?.dir,
-    profile?.installAnchor,
-  );
+  // The pairing routes do not depend on the optional message SDK.
+  let createUserMessage: CreateUserMessage | undefined;
   const pairing = new PhonePairing({
     directory: stateDirectory(profile),
-    notify: (event: ConnectionEvent) =>
-      deliverConnection(ctx.sessionController, event, createUserMessage),
+    notify: async (event) => {
+      createUserMessage ??= await loadCreateUserMessage(
+        profile?.dir,
+        profile?.installAnchor,
+      );
+      await deliverConnection(
+        ctx.sessionController,
+        event,
+        createUserMessage,
+      );
+    },
   });
-  await pairing.loading;
   let picking = false;
   const lifetime = new AbortController();
-  const route = (
+  const route = <T extends { session_id: string }>(
     suffix: string,
     methods: readonly ('GET' | 'POST')[],
-    handler: (
-      data: z.infer<typeof requestSchema>,
-    ) => Promise<unknown> | unknown,
+    schema: z.ZodType<T>,
+    handler: (data: T) => unknown,
   ) => {
     ctx.effect(() =>
       ctx.connection.fetch.register({
@@ -127,7 +130,7 @@ export async function apply(ctx: HostContext): Promise<void> {
         async fetch(request) {
           try {
             const url = new URL(request.url);
-            const data = requestSchema.parse(
+            const data = schema.parse(
               request.method === 'POST'
                 ? await request.json()
                 : Object.fromEntries(url.searchParams),
@@ -154,33 +157,59 @@ export async function apply(ctx: HostContext): Promise<void> {
       }),
     );
   };
-  route('status', ['GET'], (data) => pairing.status(data.session_id));
-  route('start', ['POST'], (data) => pairing.start(data.session_id, data.id));
-  route('helper', ['POST'], (data) =>
+  route('status', ['GET'], requestSchema, (data) =>
+    pairing.status(data.session_id),
+  );
+  route('devices', ['GET'], requestSchema, () => pairing.devices());
+  route(
+    'inject',
+    ['POST'],
+    requestSchema.extend({ endpoint: endpointSchema }),
+    async (data) => {
+      await pairing.injectDevice(data.session_id, data.endpoint);
+      return { injected: true };
+    },
+  );
+  route('start', ['POST'], requestSchema, (data) =>
+    pairing.start(data.session_id, data.id),
+  );
+  route('helper', ['POST'], requestSchema, (data) =>
     pairing.openHelper(
       data.session_id,
       randomUUID(),
       data.address,
       data.download_only,
+      data.id,
     ),
   );
-  route('helper-close', ['POST'], (data) =>
+  route('helper-close', ['POST'], requestSchema, (data) =>
     pairing.closeHelper(data.session_id, data.id),
   );
-  route('cancel', ['POST'], (data) =>
+  route('cancel', ['POST'], requestSchema, (data) =>
     pairing.cancel(data.session_id, data.id),
   );
-  route('path', ['POST'], async (data) => {
-    await pairing.setPath(data.path);
-    return pairing.status(data.session_id);
-  });
-  route('settings', ['POST'], async (data) => {
-    await pairing.setMessageMode(data.message_mode);
-    return pairing.status(data.session_id);
-  });
+  route(
+    'path',
+    ['POST'],
+    requestSchema.extend({ path: z.string().trim().min(1) }),
+    async (data) => {
+      await pairing.setPath(data.path, data.session_id, data.id);
+      return pairing.status(data.session_id);
+    },
+  );
+  route(
+    'settings',
+    ['POST'],
+    requestSchema.extend({ message_mode: messageModeSchema }),
+    async (data) => {
+      await pairing.setMessageMode(data.message_mode);
+      return pairing.status(data.session_id);
+    },
+  );
   route(
     'qr',
     ['GET'],
+    requestSchema,
     async (data) =>
       new Response(await pairing.qr(data.session_id, data.id), {
         headers: {
@@ -190,7 +219,7 @@ export async function apply(ctx: HostContext): Promise<void> {
         },
       }),
   );
-  route('pick', ['POST'], async (data) => {
+  route('pick', ['POST'], requestSchema, async (data) => {
     if (process.platform !== 'darwin')
       throw new Error('请在输入框填写此电脑上的 ADB 绝对路径。');
     if (picking) throw new Error('ADB 文件选择窗口已打开。');
@@ -205,7 +234,7 @@ export async function apply(ctx: HostContext): Promise<void> {
         { timeout: 120_000, signal: lifetime.signal },
       );
       if (result.code === 0 && result.output)
-        await pairing.setPath(result.output);
+        await pairing.setPath(result.output, data.session_id, data.id);
       return pairing.status(data.session_id);
     } finally {
       picking = false;
@@ -215,4 +244,5 @@ export async function apply(ctx: HostContext): Promise<void> {
     lifetime.abort();
     return pairing.close();
   });
+  await pairing.loading;
 }

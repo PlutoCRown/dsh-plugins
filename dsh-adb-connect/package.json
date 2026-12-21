@@ -1,6 +1,6 @@
 {
   "name": "@plutocrown/dsh-adb-connect",
-  "version": "0.2.2",
+  "version": "0.3.3",
   "private": true,
   "type": "module",
   "description": "ADB 二维码。将已验证的手机连接信息送入打开配对弹窗的会话。",
@@ -10,11 +10,14 @@
       "import": "./dist/index.js"
     },
     "./client": "./dist/client.js",
+    "./icon": "./src/icons/adb.svg",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "dist",
+    "cordis.patch.yml",
+    "src/icons/adb.svg",
     "README.md",
     "locale/*.json"
   ],
@@ -37,6 +40,9 @@
     "zod": "^4.6.7"
   },
   "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "inject": [

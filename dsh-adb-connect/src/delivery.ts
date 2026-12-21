@@ -1,7 +1,8 @@
 import { phoneMessage } from './message.js';
-import type { ConnectionEvent } from './schema.js';
+import type { DeviceMessage } from './schema.js';
 
 export interface AgentHandle {
+  inject(message: unknown): void;
   followup(message: unknown): void;
   steer(message: unknown): void;
 }
@@ -31,16 +32,15 @@ export async function resolveAgent(
 }
 export async function deliverConnection(
   controller: SessionController,
-  event: ConnectionEvent,
+  event: DeviceMessage,
   createUserMessage: CreateUserMessage,
 ): Promise<void> {
   const { session_id, message_mode } = event;
+  if (message_mode === 'none') return;
   const agent = await resolveAgent(controller, session_id);
   agent[message_mode](
     createUserMessage({
-      content: [
-        { type: 'text', text: JSON.stringify(phoneMessage(event)) },
-      ],
+      content: [{ type: 'text', text: JSON.stringify(phoneMessage(event)) }],
       source: {
         kind: 'phone-context',
         form: 'notice',

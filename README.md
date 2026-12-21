@@ -4,7 +4,7 @@
 
 | 目录 | 版本 | 入口 | 功能 | 包名 | 相近项目 |
 | --- | --- | --- | --- | --- | --- |
-| [dsh-adb-connect](dsh-adb-connect/README.md) | 0.2.2 | `/adb-qr` | ADB 配对、Android 快捷磁贴与局域网辅助连接 | `@plutocrown/dsh-adb-connect` | [dsh-android-tool](https://github.com/TouMingQAQ/dsh-android-tool)（二维码配对）、[dsh-adb-ultimate](https://github.com/newborne/dsh-adb-ultimate)（配对码与设备管理） |
+| [dsh-adb-connect](dsh-adb-connect/README.md) | 0.3.3 | `/adb-qr` | ADB 配对、在线设备上下文、Android 快捷磁贴与局域网辅助连接 | `@plutocrown/dsh-adb-connect` | [dsh-android-tool](https://github.com/TouMingQAQ/dsh-android-tool)（二维码配对）、[dsh-adb-ultimate](https://github.com/newborne/dsh-adb-ultimate)（配对码与设备管理） |
 | [dsh-miloco](dsh-miloco/README.md) | 0.3.1 | 设置 → Miloco 米家 | 米家设备、自动化及事件接入 | `@plutocrown/dsh-miloco` | [dsh-miloco-bridge](https://github.com/exa160/dsh-miloco-bridge)、[mira_miloco](https://github.com/Stella-Mira/mira_miloco) |
 | [dsh-open-xiaoai](dsh-open-xiaoai/README.md) | 0.6.0 | 主会话页签与设置 → 小爱音箱 | 语音接管、原生播报、Breeze 与预制语音库 | `@plutocrown/dsh-open-xiaoai` | [Open-XiaoAI](https://github.com/idootop/open-xiaoai)（音箱端客户端） |
 | [dsh-plugin-classifier](dsh-plugin-classifier/README.md) | 0.2.2 | 会话页签 → 插件分类 | 查看当前会话预设与全局已启用插件的静态能力 | `@plutocrown/dsh-plugin-classifier` | [dsh-capability-menu](https://github.com/PKUfudawei/dsh-capability-menu)、[dsh-plugin-security-review](https://github.com/ateen18/dsh-plugin-security-review)、[dsh-community-plugins](https://github.com/HubaKing/dsh-community-plugins) |

@@ -1,26 +1,43 @@
 import { z } from 'zod';
 
-export const messageModeSchema = z.enum(['steer', 'followup']);
+export const messageModeSchema = z.enum([
+  'none',
+  'inject',
+  'followup',
+  'steer',
+]);
 export type MessageMode = z.infer<typeof messageModeSchema>;
 export const settingsSchema = z.object({
   adb_path: z.string().optional(),
   message_mode: messageModeSchema.default('followup'),
 });
 export type SavedSettings = z.infer<typeof settingsSchema>;
+export const endpointSchema = z
+  .string()
+  .max(512)
+  .regex(/^[^\s\x00-\x1f\x7f]+$/);
+const listedDeviceSchema = z.object({
+  endpoint: endpointSchema,
+  model: z.string().max(120).optional(),
+});
+export const devicesSchema = z.array(listedDeviceSchema);
+export type ListedDevice = z.infer<typeof listedDeviceSchema>;
+export const injectedSchema = z.object({ injected: z.literal(true) });
+const deviceSchema = listedDeviceSchema.extend({
+  adb_path: z.string(),
+  transport_state: z.literal('device'),
+  manufacturer: z.string().optional(),
+  android: z.string().optional(),
+});
+export type DeviceInfo = z.infer<typeof deviceSchema>;
 export const connectionSchema = z.object({
   id: z.string(),
   session_id: z.string(),
   message_mode: messageModeSchema.default('followup'),
-  device: z.object({
-    endpoint: z.string(),
-    adb_path: z.string(),
-    transport_state: z.literal('device'),
-    model: z.string().optional(),
-    manufacturer: z.string().optional(),
-    android: z.string().optional(),
-  }),
+  device: deviceSchema,
   observed_at: z.string(),
   notification: z.enum([
+    'skipped',
     'dispatching',
     'accepted',
     'failed',
@@ -29,6 +46,11 @@ export const connectionSchema = z.object({
   ]),
 });
 export type ConnectionEvent = z.infer<typeof connectionSchema>;
+export type DeviceMessage =
+  | ConnectionEvent
+  | (Pick<ConnectionEvent, 'id' | 'session_id' | 'device' | 'observed_at'> & {
+      message_mode: 'inject';
+    });
 export const savedStateSchema = z.object({
   events: z.array(connectionSchema),
 });
@@ -77,6 +99,7 @@ export const pairingStatusSchema = z.object({
       expires_at: z.number(),
       adb_path: z.string(),
       detail: z.string(),
+      mdns_unavailable: z.boolean().optional(),
     })
     .nullable(),
   connection: connectionSchema.nullable(),

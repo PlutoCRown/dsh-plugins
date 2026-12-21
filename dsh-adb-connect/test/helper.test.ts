@@ -2,6 +2,7 @@ import { test, expect } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -93,12 +94,60 @@ test.skipIf(!lanAddresses().length)(
       },
     });
     try {
-      await phone.start('one');
-      await Promise.all([...phone.workers]);
-      expect((await phone.status('one')).session?.state).toBe('error');
+      const initial = await phone.start('one');
+      const firstCode = initial.session;
+      if (!firstCode) throw new Error('Missing QR');
+      const svg = await phone.qr('one', firstCode.id);
+      const callback = phone.sessions.get(firstCode.id)?.callback;
+      if (!callback) throw new Error('Missing callback');
+      const probe =
+        'http://' + callback.address + ':' + callback.port + '/ports';
+      expect(initial.helper).toBeUndefined();
+      await expect(localRequest(probe)).rejects.toThrow();
+      await expect(
+        phone.openHelper('one', randomUUID(), undefined, false, 'stale'),
+      ).rejects.toThrow();
+      const occupied = createServer();
+      await new Promise<void>((resolve, reject) => {
+        occupied.once('error', reject);
+        occupied.listen(callback.port, callback.address, resolve);
+      });
+      try {
+        await expect(phone.openHelper('one', randomUUID())).rejects.toThrow(
+          '端口已被占用',
+        );
+        expect(await phone.qr('one', firstCode.id)).toBe(svg);
+        expect((await phone.status('one')).helper).toBeUndefined();
+      } finally {
+        await new Promise<void>((resolve) => occupied.close(() => resolve()));
+      }
+      const assisted = await phone.openHelper(
+        'one',
+        randomUUID(),
+        undefined,
+        false,
+        firstCode.id,
+      );
+      expect(assisted.session?.id).toBe(firstCode.id);
+      expect(assisted.session?.expires_at).toBe(firstCode.expires_at);
+      expect(await phone.qr('one', firstCode.id)).toBe(svg);
+      expect(
+        assisted.helper?.url.startsWith(new URL(probe).origin + '/'),
+      ).toBe(true);
+      expect((await localRequest(probe)).status).toBe(404);
+      const normal = await phone.closeHelper('one', assisted.helper!.id);
+      expect(normal.helper).toBeUndefined();
+      expect(normal.session?.id).toBe(firstCode.id);
+      expect(normal.session?.expires_at).toBe(firstCode.expires_at);
+      expect(await phone.qr('one', firstCode.id)).toBe(svg);
+      await expect(localRequest(probe)).rejects.toThrow();
       const status = pairingStatusSchema.parse(
         await phone.openHelper('one', randomUUID()),
       );
+      expect(status.session?.name).toBe(firstCode.name);
+      expect(status.session?.id).toBe(firstCode.id);
+      expect(await phone.qr('one', firstCode.id)).toBe(svg);
+      expect(phone.workers.size).toBe(1);
       const { helper, session } = status;
       if (!helper || !session) throw new Error('Missing assisted session');
       const origin = new URL(helper.url).origin;
@@ -153,8 +202,13 @@ test.skipIf(!lanAddresses().length)(
       await phone.closeHelper('one', helper.id);
       expect((await phone.status('one')).session?.state).toBe('waiting');
       await phone.closeHelper('one', next.helper.id);
-      expect((await phone.status('one')).session?.state).toBe('cancelled');
-      await expect(phone.qr('one', previousId)).rejects.toThrow();
+      expect((await phone.status('one')).session?.state).toBe('waiting');
+      expect(await phone.qr('one', previousId)).toContain('<svg');
+      await expect(localRequest(next.helper.url)).rejects.toThrow();
+      const reopened = await phone.openHelper('one', randomUUID());
+      expect(reopened.session?.id).toBe(previousId);
+      await phone.close();
+      await expect(localRequest(reopened.helper!.url)).rejects.toThrow();
     } finally {
       await phone.close();
       await rm(root, { recursive: true, force: true });

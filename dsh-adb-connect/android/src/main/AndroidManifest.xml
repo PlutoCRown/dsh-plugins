@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:label="@string/app_name" android:allowBackup="false"
         android:fullBackupContent="false" android:dataExtractionRules="@xml/backup"
-        android:usesCleartextTraffic="true" android:icon="@android:drawable/ic_menu_share"
+        android:usesCleartextTraffic="true" android:icon="@drawable/ic_adb_idle"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
@@ -28,8 +28,10 @@
         </activity>
         <service android:name=".DiscoveryService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
         <service android:name=".QuickTile" android:label="@string/app_name"
-            android:icon="@android:drawable/ic_menu_share" android:exported="true"
+            android:icon="@drawable/ic_adb_idle" android:exported="true"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true"/>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true"/>
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE"/>
             </intent-filter>

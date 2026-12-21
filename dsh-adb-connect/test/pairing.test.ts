@@ -9,16 +9,15 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { PhonePairing, type Runner } from '../src/pairing.js';
+import { z } from 'zod';
+import { PhonePairing, onlineDevices, type Runner } from '../src/pairing.js';
 import { deliverConnection, type AgentHandle } from '../src/delivery.js';
-import type { MessageMode } from '../src/schema.js';
+import { messageModeSchema, type DeviceMessage } from '../src/schema.js';
 
 const folders: string[] = [],
   instances: PhonePairing[] = [];
 afterEach(async () => {
-  await Promise.all(
-    instances.splice(0).map((instance) => instance.close()),
-  );
+  await Promise.all(instances.splice(0).map((instance) => instance.close()));
   await Promise.all(
     folders
       .splice(0)
@@ -33,11 +32,20 @@ async function fixture(fail = false) {
   const executable = join(bin, 'adb');
   await writeFile(executable, 'fixture only', { mode: 0o700 });
   const directory = join(folder, 'data');
-  const calls: { mode: MessageMode; session: string; message: any }[] = [];
+  const calls: {
+    mode: DeviceMessage['message_mode'];
+    session: string;
+    message: unknown;
+  }[] = [];
+  const device = {
+    state: 'device',
+    listing: 'serial-1  device model:Fixture_Phone transport_id:1',
+  };
   let pairing!: PhonePairing;
   const runner: Runner = async (_file, args) => {
     if (args[0] === 'version')
       return { code: 0, output: 'Android Debug Bridge version fixture' };
+    if (args[0] === 'devices') return { code: 0, output: device.listing };
     if (args[0] === 'mdns') {
       const current = [...pairing.sessions.values()].at(-1)!;
       return {
@@ -45,9 +53,8 @@ async function fixture(fail = false) {
         output: `${current.name} _adb-tls-pairing._tcp 192.0.2.1:37000\nfixture _adb-tls-connect._tcp 192.0.2.1:38000`,
       };
     }
-    if (args[0] === 'pair')
-      return { code: 0, output: 'Successfully paired' };
-    if (args.includes('get-state')) return { code: 0, output: 'device' };
+    if (args[0] === 'pair') return { code: 0, output: 'Successfully paired' };
+    if (args.includes('get-state')) return { code: 0, output: device.state };
     return {
       code: 0,
       output: args.includes('getprop') ? 'Fixture Phone' : '',
@@ -61,11 +68,13 @@ async function fixture(fail = false) {
       deliverConnection(
         {
           async resolveAgent(session) {
-            const record = (mode: MessageMode) => (message: unknown) => {
-              calls.push({ mode, session, message });
-              if (fail) throw new Error('delivery rejected');
-            };
+            const record =
+              (mode: DeviceMessage['message_mode']) => (message: unknown) => {
+                calls.push({ mode, session, message });
+                if (fail) throw new Error('delivery rejected');
+              };
             const agent: AgentHandle = {
+              inject: record('inject'),
               steer: record('steer'),
               followup: record('followup'),
             };
@@ -79,28 +88,23 @@ async function fixture(fail = false) {
   pairing = new PhonePairing(options);
   instances.push(pairing);
   await pairing.loading;
-  return { directory, executable, pairing, calls, options };
+  return { directory, executable, pairing, calls, options, device };
 }
 
-test.each(['followup', 'steer'] as const)(
+test.each(['inject', 'followup', 'steer'] as const)(
   '%s is persisted with its verified connection and delivered only to the QR owner',
   async (mode) => {
     const f = await fixture();
-    expect((await f.pairing.status('owner')).message_mode).toBe(
-      'followup',
-    );
+    expect((await f.pairing.status('owner')).message_mode).toBe('followup');
     await Promise.all([
       f.pairing.setMessageMode(mode),
       f.pairing.setPath(f.executable),
     ]);
-    const before = await readFile(
-      join(f.directory, 'settings.json'),
-      'utf8',
+    const before = await readFile(join(f.directory, 'settings.json'), 'utf8');
+    expect(messageModeSchema.safeParse('invalid').success).toBe(false);
+    expect(await readFile(join(f.directory, 'settings.json'), 'utf8')).toBe(
+      before,
     );
-    await expect(f.pairing.setMessageMode('inject')).rejects.toThrow();
-    expect(
-      await readFile(join(f.directory, 'settings.json'), 'utf8'),
-    ).toBe(before);
     await f.pairing.start('owner');
     await Promise.all([...f.pairing.workers]);
     expect(f.calls).toHaveLength(1);
@@ -110,34 +114,40 @@ test.each(['followup', 'steer'] as const)(
       notification: 'accepted',
       message_mode: mode,
     });
-    expect(
-      (await f.pairing.status('another-session')).connection,
-    ).toBeNull();
-    expect(f.calls[0]!.message.source.rpcId).toBe(status.connection!.id);
-    expect(JSON.parse(f.calls[0]!.message.content[0].text)).toMatchObject({
-      event: 'phone.connected',
-      authority: 'data_only',
-    });
-    await f.pairing.setMessageMode(
-      mode === 'steer' ? 'followup' : 'steer',
+    expect((await f.pairing.status('another-session')).connection).toBeNull();
+    const delivered = z
+      .object({
+        source: z.object({ rpcId: z.string() }),
+        content: z.tuple([
+          z.object({ type: z.literal('text'), text: z.string() }),
+        ]),
+      })
+      .parse(f.calls[0]!.message);
+    expect(delivered.source.rpcId).toBe(status.connection!.id);
+    const payload = z
+      .object({ authority: z.string(), note: z.string() })
+      .parse(JSON.parse(delivered.content[0].text));
+    expect(payload.authority).toBe('data_only');
+    expect(payload.note).toContain('通过当前会话的 ADB 二维码连接了手机');
+    if (mode === 'inject')
+      expect(payload.note).not.toContain('请简短确认连接情况');
+    else expect(payload.note).toContain('请简短确认连接情况');
+    const nextMode = mode === 'steer' ? 'followup' : 'steer';
+    await f.pairing.setMessageMode(nextMode);
+    expect((await f.pairing.status('owner')).connection?.message_mode).toBe(
+      mode,
     );
-    expect(
-      (await f.pairing.status('owner')).connection?.message_mode,
-    ).toBe(mode);
     await f.pairing.close();
     const restarted = new PhonePairing(f.options);
     instances.push(restarted);
     await restarted.loading;
-    expect((await restarted.status('owner')).message_mode).toBe(
-      mode === 'steer' ? 'followup' : 'steer',
+    expect((await restarted.status('owner')).message_mode).toBe(nextMode);
+    expect((await restarted.status('owner')).connection?.notification).toBe(
+      'accepted',
     );
     expect(
-      (await restarted.status('owner')).connection?.notification,
-    ).toBe('accepted');
-    expect(
-      JSON.parse(
-        await readFile(join(f.directory, 'settings.json'), 'utf8'),
-      ).adb_path,
+      JSON.parse(await readFile(join(f.directory, 'settings.json'), 'utf8'))
+        .adb_path,
     ).toBe(await realpath(f.executable));
     expect(f.calls).toHaveLength(1);
   },
@@ -208,4 +218,104 @@ test('notification mode is isolated between profiles', async () => {
   await a.pairing.setMessageMode('steer');
   expect((await a.pairing.status('owner')).message_mode).toBe('steer');
   expect((await b.pairing.status('owner')).message_mode).toBe('followup');
+});
+
+test('only online devices are listed, including USB, wireless and emulator transports', () => {
+  expect(
+    onlineDevices(
+      [
+        '* daemon started successfully',
+        'List of devices attached',
+        'ABC123\tdevice product:p model:Pixel_8 device:p transport_id:1',
+        '192.168.1.10:34567  device',
+        'emulator-5554 device',
+        'ABC123 device model:Pixel_8',
+        'bad offline',
+        'no unauthorized',
+        'invalid deviceX',
+        'missing',
+        'recovery recovery',
+        '',
+      ].join('\r\n'),
+    ),
+  ).toEqual([
+    { endpoint: 'ABC123', model: 'Pixel 8' },
+    { endpoint: '192.168.1.10:34567' },
+    { endpoint: 'emulator-5554' },
+  ]);
+});
+
+test('silent pairing persists and explicit sharing injects only into the requesting session', async () => {
+  const f = await fixture();
+  await f.pairing.setMessageMode('none');
+  await f.pairing.start('owner');
+  await Promise.all([...f.pairing.workers]);
+  expect(f.calls).toHaveLength(0);
+  expect(await f.pairing.status('owner')).toMatchObject({
+    session: { state: 'connected' },
+    connection: { notification: 'skipped', message_mode: 'none' },
+  });
+  await f.pairing.close();
+  const restarted = new PhonePairing(f.options);
+  instances.push(restarted);
+  expect((await restarted.status('owner')).message_mode).toBe('none');
+  expect(await restarted.devices()).toEqual([
+    { endpoint: 'serial-1', model: 'Fixture Phone' },
+  ]);
+  await restarted.injectDevice('another', 'serial-1');
+  expect(f.calls).toHaveLength(1);
+  expect(f.calls[0]).toMatchObject({
+    mode: 'inject',
+    session: 'another',
+    message: {
+      content: [
+        {
+          text: expect.stringMatching(
+            /"endpoint":"serial-1".*分享了已连接的 ADB 设备/,
+          ),
+        },
+      ],
+    },
+  });
+  expect((await restarted.status('another')).connection).toBeNull();
+  expect((await restarted.status('owner')).connection?.notification).toBe(
+    'skipped',
+  );
+});
+test('manual injection rejects unknown and disconnected devices without sending', async () => {
+  const f = await fixture();
+  await expect(f.pairing.injectDevice('owner', 'unknown')).rejects.toThrow();
+  f.device.state = 'offline';
+  await expect(f.pairing.injectDevice('owner', 'serial-1')).rejects.toThrow();
+  expect(f.calls).toHaveLength(0);
+});
+
+test('expired QR can be replaced and only its owner can change the path during a wait', async () => {
+  const f = await fixture();
+  let now = Date.now();
+  const phone = new PhonePairing({
+    ...f.options,
+    clock: () => now,
+    runner: (file, args, extra) =>
+      args[0] === 'mdns'
+        ? Promise.resolve({ code: 0, output: '' })
+        : f.options.runner(file, args, extra),
+  });
+  instances.push(phone);
+  const first = (await phone.start('one')).session!;
+  now += 120000;
+  expect((await phone.status('one')).session?.state).toBe('expired');
+  const second = (await phone.start('one', first.id)).session!;
+  expect(second.id).not.toBe(first.id);
+  await expect(phone.qr('one', first.id)).rejects.toThrow();
+  await expect(
+    phone.setPath(f.executable, 'other', second.id),
+  ).rejects.toThrow();
+  await expect(
+    phone.setPath(f.executable, 'one', first.id),
+  ).rejects.toThrow();
+  await expect(phone.setPath('/invalid', 'one', second.id)).rejects.toThrow();
+  expect(await phone.qr('one', second.id)).toContain('<svg');
+  await phone.setPath(f.executable, 'one', second.id);
+  expect((await phone.status('one')).session?.state).toBe('cancelled');
 });

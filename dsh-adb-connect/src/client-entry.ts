@@ -1,4 +1,13 @@
+import * as React from 'react';
 import { createAdbConnectClient } from './client.js';
-import { IconLinkOutline16 } from '@deepseek-ai/dsh-client-ui-primitives';
+import PhoneIcon from './icons/phone.svg?react';
 
-export const { inject, apply } = createAdbConnectClient(IconLinkOutline16);
+export const { inject, apply } = createAdbConnectClient(
+  ({ size = 16, className }) =>
+    React.createElement(PhoneIcon, {
+      width: size,
+      height: size,
+      className,
+      'aria-hidden': true,
+    }),
+);

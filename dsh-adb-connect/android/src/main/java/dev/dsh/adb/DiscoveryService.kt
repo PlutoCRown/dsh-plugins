@@ -46,7 +46,7 @@ class DiscoveryService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setSmallIcon(R.drawable.ic_adb_running)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(text)).setContentIntent(open)
             .setOnlyAlertOnce(true).setOngoing(true)
@@ -63,7 +63,7 @@ class DiscoveryService : Service() {
             NotificationChannel(CHANNEL, getString(R.string.app_channel), NotificationManager.IMPORTANCE_LOW)
         )
         startForeground(1, notification(R.string.app_wait))
-        DiscoveryState.show(R.string.app_wait, true)
+        DiscoveryState.show(this@DiscoveryService, R.string.app_wait, true)
         main.postDelayed({
             finish(lastPairingIssue ?: if (DiscoveryState.message == R.string.app_pair)
                 R.string.app_no_pair else R.string.app_timeout)
@@ -191,7 +191,7 @@ class DiscoveryService : Service() {
                 else -> pairingHint ?: if (connect != null) R.string.app_pair else R.string.app_wait
             }
             if (msg == DiscoveryState.message) return
-            DiscoveryState.show(msg, true)
+            DiscoveryState.show(this@DiscoveryService, msg, true)
             getSystemService(NotificationManager::class.java).notify(1, notification(msg))
             return
         }
@@ -224,7 +224,7 @@ class DiscoveryService : Service() {
     private fun finish(text: Int) {
         if (closed) return
         closed = true
-        DiscoveryState.show(text, false)
+        DiscoveryState.show(this@DiscoveryService, text, false)
         Toast.makeText(this, text, Toast.LENGTH_LONG).show()
         stopSelf()
     }
@@ -235,7 +235,7 @@ class DiscoveryService : Service() {
         listeners.forEach { runCatching { nsd.stopServiceDiscovery(it) } }
         lock?.release()
         executor.shutdownNow()
-        if (DiscoveryState.running) DiscoveryState.show(R.string.app_ready, false)
+        if (DiscoveryState.running) DiscoveryState.show(this@DiscoveryService, R.string.app_ready, false)
         super.onDestroy()
     }
 }

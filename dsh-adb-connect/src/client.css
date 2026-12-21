@@ -4,6 +4,7 @@
 .adb-scroll {
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .adb-content {
   --adb-link: var(--dsw-alias-brand-text, #3065cc);
@@ -76,6 +77,8 @@
 }
 .adb-scan {
   display: grid;
+  grid-template-rows: auto 1lh;
+  font-size: 12px;
   justify-items: stretch;
   align-content: center;
   gap: 10px;
@@ -99,6 +102,7 @@
 }
 .adb-result {
   display: grid;
+  font-size: 13px;
   justify-items: center;
   padding: 18px;
   text-align: center;
@@ -137,7 +141,17 @@
 .adb-error {
   color: var(--dsw-alias-state-error-primary, #c34b31);
 }
+/* Let the longest translated guide size the shared slot, even while the QR loads. */
+.adb-guides {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+}
+.adb-guide[aria-hidden='true'] {
+  visibility: hidden;
+}
 .adb-guide {
+  grid-area: 1 / 1;
   display: grid;
   gap: 16px;
 }
@@ -181,23 +195,11 @@
 .adb-help-toggle:hover {
   text-decoration: underline;
 }
-.adb-network {
-  display: grid;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: var(--adb-soft);
-  font-size: 12px;
-  gap: 5px;
-  color: var(--adb-muted);
-}
-.adb-network details {
-  min-width: 0;
-}
 .adb-content summary {
   cursor: pointer;
 }
 .adb-options,
-.adb-path-settings {
+.adb-devices {
   border-top: 1px solid var(--adb-stroke);
 }
 .adb-options > summary {
@@ -224,21 +226,63 @@
   transform: rotate(225deg);
   margin-bottom: -3px;
 }
-.adb-options summary .adb-hint {
-  margin-inline-start: auto;
-}
+
 .adb-hint {
   color: var(--dsw-alias-label-tertiary, var(--adb-muted));
   font-size: 12px;
 }
-.adb-settings,
+.adb-devices,
 .adb-path-content,
 .adb-field {
   display: grid;
   gap: 8px;
 }
-.adb-settings {
-  padding: 16px 0;
+.adb-notify {
+  grid-template-columns: repeat(4, auto);
+}
+.adb-notify button {
+  padding: 4px 10px;
+}
+.adb-expired {
+  align-self: stretch;
+  align-content: center;
+  border: none;
+  background: var(--adb-soft);
+  font-family: inherit;
+  cursor: pointer;
+}
+.adb-expired strong {
+  color: var(--adb-link);
+}
+.adb-expired:hover strong {
+  text-decoration: underline;
+}
+.adb-content .adb-expired:focus-visible {
+  outline-offset: -4px;
+}
+.adb-devices {
+  overflow-wrap: anywhere;
+  padding-top: 10px;
+}
+.adb-device {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--adb-soft);
+}
+.adb-device > div {
+  min-width: 0;
+}
+.adb-device code {
+  display: block;
+  font-size: 12px;
+  color: var(--adb-muted);
+}
+.adb-device button {
+  flex-shrink: 0;
 }
 .adb-setting-row,
 .adb-path-actions {
@@ -249,9 +293,6 @@
 }
 .adb-setting-row {
   justify-content: space-between;
-}
-.adb-path-settings {
-  padding-top: 10px;
 }
 .adb-path-content {
   padding-top: 10px;
@@ -264,6 +305,9 @@
   font-family: var(--ds-font-family-code, monospace);
 }
 @container (max-width: 444px) {
+  .adb-device {
+    flex-wrap: wrap;
+  }
   .adb-main {
     grid-template-columns: 1fr;
     gap: 18px;

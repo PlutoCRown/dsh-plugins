@@ -38,10 +38,6 @@ const output: VoiceTool['output'] = {
 type Speaker = Pick<Transport, 'say' | 'play' | 'speakerSignal'>;
 type Execute = VoiceTool['execute'];
 
-// Keep the routing decision visible even when the model skips the skill body.
-const replyPolicy =
-  '用户指定声音优先，“说话好听一点”“温柔点”从本句起直接用 breeze_tts。否则按本轮目的选声音。问问题求答案、执行任务和确认结果，优先用 xiaoai_say 快速回复。聊天优先用 breeze_tts 自然、有感情地回应，包括打招呼、普通闲聊、玩笑和陪伴，无需明显情绪，不先用原声应答。“你今天过得怎么样？”属于聊天。';
-
 export class Speech {
   private epoch = new AbortController();
   private speaking = false;
@@ -151,7 +147,7 @@ export class Speech {
     return [
       tool(
         'xiaoai_say',
-        '用小爱原生 TTS 快速回复问题、任务执行结果或用户指定的原声播报。聊天（含普通闲聊）或要求声音更好听时用 breeze_tts。普通文字对话默认静默。',
+        '用小爱原生 TTS 播报，延迟低。适合需要快速响应的简单任务、简短问答或用户指定原声播报。',
         params({ text: textField }, ['text']),
         (input, exec) => {
           const { text } = speak.parse(input);
@@ -162,7 +158,7 @@ export class Speech {
       ),
       tool(
         'breeze_tts',
-        '用 Breeze 合成并在小爱音箱播报，不保存。聊天首选，包括普通闲聊、问候、陪伴、情感交流。用户说“说话好听一点”或要求温柔自然的声音时直接用它。也用于已授权的叫醒和提醒。普通文字对话默认静默。',
+        '用 Breeze 合成自然、有情感的语音并在小爱音箱播报，不保存。适合非快速响应需求（如长任务结果、闲聊陪伴、授权提醒）或要求声音更好听时使用。',
         params({ text: textField }, ['text']),
         (input, exec) => {
           const { text } = speak.parse(input);
@@ -232,9 +228,8 @@ export class VoiceSource {
     )
       return;
     this.onTurn?.(agent, voice);
-    if (!voice)
-      return '本轮不是小爱音箱输入。即使聊天也默认只回复文字。仅在用户明确要求音箱播报或已授权的提醒到期时才出声，此时聊天或要求好听的声音优先用 breeze_tts。';
-    return `本轮来自小爱音箱原生语音输入。用户要求静默时只回文字，否则用一两句自然口语播报一次。${replyPolicy}指定播放预制语音时可直接 voice_play。先确认操作结果再播报，不朗读隐私或工具细节。播报成功后不要重复播放，失败则在对话里简短说明。仅本轮有效。`;
+    if (!voice) return;
+    return '本轮来自小爱音箱语音输入，用户此时无法查看直接输出，优先使用语音输出，使用方法阅读 xiaoai-voice skill。';
   }
 }
 
@@ -255,7 +250,7 @@ export function registerVoice(
       name: 'xiaoai-voice',
       source: '@plutocrown/dsh-open-xiaoai',
       description:
-        '小爱音箱语音回复。问问题、执行任务用原生 TTS 快速回复，闲聊、陪伴或要求“说话好听一点”时用 Breeze 情感回复。也用于授权的叫醒、提醒及预制语音管理与播放。',
+        '小爱音箱语音输出与预制语音管理。适用于语音输入回复、主动音箱播报或管理预制语音。',
       path,
       content,
       resourceBase: { kind: 'directory', path: dirname(path) },

@@ -57,6 +57,7 @@ export class HelperServer {
     addresses: string[],
     receive: Receiver,
     apk = new URL('../dist/adb-connect.apk', import.meta.url),
+    listenPort = 0,
   ): Promise<HelperServer> {
     if (!addresses.includes(address))
       throw new Error('没有可用的局域网 IPv4 地址。');
@@ -107,7 +108,7 @@ export class HelperServer {
     try {
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject);
-        server.listen(0, address, resolve);
+        server.listen(listenPort, address, resolve);
       });
       const bound = server.address();
       if (!bound || typeof bound === 'string')
@@ -131,6 +132,10 @@ export class HelperServer {
       );
     } catch (error) {
       server.close();
+      if (
+        z.object({ code: z.literal('EADDRINUSE') }).safeParse(error).success
+      )
+        throw new Error('助手回传端口已被占用，请重新生成二维码。');
       throw error;
     }
   }

@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.app.StatusBarManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
@@ -26,11 +27,14 @@ internal object DiscoveryState {
     var updateScreen: (() -> Unit)? = null
     var updateTile: (() -> Unit)? = null
 
-    fun show(text: Int, active: Boolean) {
+    fun show(context: Context, text: Int, active: Boolean) {
         running = active
         message = text
         updateScreen?.invoke()
-        updateTile?.invoke()
+        // SystemUI can keep the tile bound after a click and skip a new listening callback.
+        updateTile?.invoke() ?: TileService.requestListeningState(
+            context, ComponentName(context, QuickTile::class.java)
+        )
     }
 }
 
@@ -106,7 +110,7 @@ class MainActivity : Activity() {
             tile.setOnClickListener {
                 getSystemService(StatusBarManager::class.java).requestAddTileService(
                     ComponentName(this, QuickTile::class.java), getString(R.string.app_name),
-                    Icon.createWithResource(this, android.R.drawable.ic_menu_share), mainExecutor
+                    Icon.createWithResource(this, R.drawable.ic_adb_idle), mainExecutor
                 ) { result ->
                     if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
                         result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) tile.visibility = View.GONE
@@ -119,7 +123,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 1 && !DiscoveryState.running) {
-            if (needsNetworkPermission()) DiscoveryState.show(R.string.app_nsd, false)
+            if (needsNetworkPermission()) DiscoveryState.show(this, R.string.app_nsd, false)
             else toggleDiscovery()
         }
     }
@@ -152,19 +156,29 @@ class TileActivity : Activity() {
 
 class QuickTile : TileService() {
     override fun onStartListening() {
-        DiscoveryState.updateTile = {
-            qsTile?.apply {
-                label = getString(R.string.app_name)
-                state = if (DiscoveryState.running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                subtitle = getString(DiscoveryState.message)
-                updateTile()
-            }
-        }
-        DiscoveryState.updateTile?.invoke()
+        super.onStartListening()
+        DiscoveryState.updateTile = ::renderTile
+        renderTile()
     }
 
     override fun onStopListening() {
         DiscoveryState.updateTile = null
+        super.onStopListening()
+    }
+
+    private fun renderTile() {
+        val running = DiscoveryState.running
+        val status = getString(if (running) R.string.app_tile_running else R.string.app_tile_idle)
+        qsTile?.apply {
+            label = getString(R.string.app_name)
+            state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            icon = Icon.createWithResource(this@QuickTile,
+                if (running) R.drawable.ic_adb_running else R.drawable.ic_adb_idle)
+            subtitle = status
+            stateDescription = status
+            contentDescription = label
+            updateTile()
+        }
     }
 
     // Android 11–13 have only the Intent overload.

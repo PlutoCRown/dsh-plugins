@@ -3,7 +3,7 @@ import { mkdtemp, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { Speech } from '../src/tools.js';
+import { Speech, VoiceSource } from '../src/tools.js';
 import { defaults } from '../src/store.js';
 import { clipId, synthesize, pcm } from '../src/voice.js';
 
@@ -171,4 +171,31 @@ test('Breeze request contract, invalid audio and service failure stay silent', a
   });
   await f.run(svc, 'breeze_tts', { text: 'ok' });
   expect(f.played).toEqual([pcm(wav())]);
+});
+
+test('VoiceSource injects a brief voice hint only for voice turns and stays silent for typed turns', () => {
+  const turns: boolean[] = [];
+  const source = new VoiceSource((_, voice) => turns.push(voice));
+  const settings = {
+    ...defaults(),
+    enabled: true,
+    takeover: true,
+    targetSession: 'first',
+  };
+  const agent = { session: { id: 'first' }, followup() {} };
+  expect(
+    source.hint(agent, [{ id: 'typed-1', source: { kind: 'user' } }], settings),
+  ).toBeUndefined();
+  source.mark(agent, { id: 'voice-1' });
+  const hint = source.hint(
+    agent,
+    [{ id: 'voice-1', source: { kind: 'user' } }],
+    settings,
+  );
+  expect(hint).toContain('优先使用语音输出');
+  expect(hint).toContain('xiaoai-voice');
+  expect(
+    source.hint(agent, [{ id: 'voice-1', source: { kind: 'user' } }], settings),
+  ).toBeUndefined();
+  expect(turns).toEqual([false, true, false]);
 });

@@ -74,9 +74,9 @@ export function apply(ctx) {
       const context = options.messages.filter(m=>m.source?.kind==='xiaoai-voice').at(-1);
       turns.push({
         tools: (options.tools??[]).map(t=>t.name),
-        voice: JSON.stringify(context??'').includes('xiaoai_say'),
+        voice: JSON.stringify(context??'').includes('xiaoai-voice'),
         skill: JSON.stringify(options.messages.filter(m=>m.source?.kind==='skill-catalog')).includes('xiaoai-voice'),
-        typed: JSON.stringify(context??'').includes('本轮不是小爱音箱输入'),
+        typed: !context,
       });
       if(turns.length===1) {
         const block={type:'tool-call',id:'say-fixture',name:'xiaoai_say',arguments:JSON.stringify({text:'模拟回答'})};
