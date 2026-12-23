@@ -110,9 +110,6 @@
   color: var(--adb-muted);
   gap: 12px;
 }
-.adb-result[data-connected='true'] svg {
-  color: var(--adb-link);
-}
 .adb-feedback {
   display: flex;
   align-items: center;
@@ -243,7 +240,7 @@
 .adb-notify button {
   padding: 4px 10px;
 }
-.adb-expired {
+.adb-regenerate {
   align-self: stretch;
   align-content: center;
   border: none;
@@ -251,13 +248,14 @@
   font-family: inherit;
   cursor: pointer;
 }
-.adb-expired strong {
+.adb-regenerate svg,
+.adb-regenerate strong {
   color: var(--adb-link);
 }
-.adb-expired:hover strong {
+.adb-regenerate:hover strong {
   text-decoration: underline;
 }
-.adb-content .adb-expired:focus-visible {
+.adb-content .adb-regenerate:focus-visible {
   outline-offset: -4px;
 }
 .adb-devices {

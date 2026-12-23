@@ -17,6 +17,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".TileActivity" android:exported="false" android:excludeFromRecents="true"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <activity android:name=".TilePreferencesActivity" android:exported="true"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"

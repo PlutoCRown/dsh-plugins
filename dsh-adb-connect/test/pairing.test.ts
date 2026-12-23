@@ -38,6 +38,7 @@ async function fixture(fail = false) {
     message: unknown;
   }[] = [];
   const device = {
+    pairingVisible: true,
     state: 'device',
     listing: 'serial-1  device model:Fixture_Phone transport_id:1',
   };
@@ -47,6 +48,7 @@ async function fixture(fail = false) {
       return { code: 0, output: 'Android Debug Bridge version fixture' };
     if (args[0] === 'devices') return { code: 0, output: device.listing };
     if (args[0] === 'mdns') {
+      if (!device.pairingVisible) return { code: 0, output: '' };
       const current = [...pairing.sessions.values()].at(-1)!;
       return {
         code: 0,
@@ -288,6 +290,23 @@ test('manual injection rejects unknown and disconnected devices without sending'
   f.device.state = 'offline';
   await expect(f.pairing.injectDevice('owner', 'serial-1')).rejects.toThrow();
   expect(f.calls).toHaveLength(0);
+});
+
+test('regenerating after a connection creates a fresh QR and preserves the receipt', async () => {
+  const f = await fixture();
+  await f.pairing.start('owner');
+  await Promise.all([...f.pairing.workers]);
+  const first = await f.pairing.status('owner');
+  expect(first.session?.state).toBe('connected');
+
+  f.device.pairingVisible = false;
+  const next = await f.pairing.start('owner', first.session!.id);
+  expect(next.session?.state).toBe('waiting');
+  expect(next.session?.id).not.toBe(first.session!.id);
+  expect(await f.pairing.qr('owner', next.session!.id)).toContain('<svg');
+  await expect(f.pairing.qr('owner', first.session!.id)).rejects.toThrow();
+  expect(next.connection).toEqual(first.connection);
+  expect(f.calls).toHaveLength(1);
 });
 
 test('expired QR can be replaced and only its owner can change the path during a wait', async () => {

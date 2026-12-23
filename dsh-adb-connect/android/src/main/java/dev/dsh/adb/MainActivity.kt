@@ -41,14 +41,14 @@ internal object DiscoveryState {
 private fun Activity.needsNetworkPermission() = Build.VERSION.SDK_INT >= 37 &&
     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
 
-private fun Activity.toggleDiscovery() {
+private fun Activity.toggleDiscovery(openSettingsOnStart: Boolean) {
     val service = Intent(this, DiscoveryService::class.java)
     if (DiscoveryState.running) {
         stopService(service)
         return
     }
     startForegroundService(service)
-    openWirelessDebugging()
+    if (openSettingsOnStart) openWirelessDebugging()
 }
 
 // Settings routes the system tile's preferences intent to WirelessDebuggingFragment.
@@ -102,7 +102,7 @@ class MainActivity : Activity() {
                 getPreferences(MODE_PRIVATE).edit().putBoolean("asked", true).apply()
                 permissions.add(Manifest.permission.POST_NOTIFICATIONS)
             }
-            if (DiscoveryState.running || permissions.isEmpty()) toggleDiscovery()
+            if (DiscoveryState.running || permissions.isEmpty()) toggleDiscovery(openSettingsOnStart = true)
             else requestPermissions(permissions.toTypedArray(), 1)
         }
         val tile = findViewById<Button>(R.id.tile)
@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 1 && !DiscoveryState.running) {
             if (needsNetworkPermission()) DiscoveryState.show(this, R.string.app_nsd, false)
-            else toggleDiscovery()
+            else toggleDiscovery(openSettingsOnStart = true)
         }
     }
 
@@ -148,8 +148,8 @@ class MainActivity : Activity() {
 class TileActivity : Activity() {
     override fun onResume() {
         super.onResume()
-        if (needsNetworkPermission()) startActivity(Intent(this, MainActivity::class.java))
-        else toggleDiscovery()
+        if (!DiscoveryState.running && needsNetworkPermission()) startActivity(Intent(this, MainActivity::class.java))
+        else toggleDiscovery(openSettingsOnStart = false)
         finish()
     }
 }

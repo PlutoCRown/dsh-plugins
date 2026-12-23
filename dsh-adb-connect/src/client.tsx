@@ -343,15 +343,20 @@ function PairingDialog({ pairing, env, panelRef, onClose, t }: DialogProps) {
         <section className="adb-main" data-mode={mode}>
           <div className="adb-scan">
             <div className="adb-code-frame">
-              {expired ? (
+              {connected || expired ? (
                 <button
                   type="button"
-                  className="adb-result adb-expired"
+                  className="adb-result adb-regenerate"
                   disabled={switching}
                   onClick={restart}
                 >
-                  <span>
-                    {t(needsHelper ? 'helpFailed' : 'state.expired')}
+                  {connected && (
+                    <PhoneIcon width={34} height={34} aria-hidden="true" />
+                  )}
+                  <span role="status">
+                    {connected
+                      ? subtitle
+                      : t(needsHelper ? 'helpFailed' : 'state.expired')}
                   </span>
                   <strong>{t('regenerate')}</strong>
                 </button>
@@ -363,10 +368,7 @@ function PairingDialog({ pairing, env, panelRef, onClose, t }: DialogProps) {
                   alt={t(download ? 'helpAlt' : 'qrAlt')}
                 />
               ) : (
-                <div className="adb-result" data-connected={connected}>
-                  {connected && (
-                    <PhoneIcon width={34} height={34} aria-hidden="true" />
-                  )}
+                <div className="adb-result">
                   <span role="status">{subtitle}</span>
                 </div>
               )}
