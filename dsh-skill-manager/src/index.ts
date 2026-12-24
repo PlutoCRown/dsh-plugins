@@ -74,7 +74,7 @@ export function apply(ctx: HostContext): void {
     {
       at: number;
       value: {
-        hasSkillTool: boolean;
+        hasSkillTool: boolean | null;
         skills: CatalogEntry[];
         error?: string;
       };
@@ -99,6 +99,26 @@ export function apply(ctx: HostContext): void {
     if (preset === undefined) scans.clear();
     else scans.delete(preset);
   };
+
+  // A PTC root can bind skill without exposing it as a model entry.
+  // null means the host cannot tell us whether the registration exists.
+  function hasSkillTool(scope: unknown, preset: string): boolean | null {
+    try {
+      const tools = ctx.get('tools');
+      if (tools === undefined) return false;
+      if (typeof tools !== 'object' || tools === null) return null;
+      if ('getRegistration' in tools && typeof tools.getRegistration === 'function')
+        return tools.getRegistration('skill', scope) !== undefined;
+      if ('get' in tools && typeof tools.get === 'function') {
+        if (tools.get('skill', scope) !== undefined) return true;
+        return tools.get('run_code', scope) === undefined ? false : null;
+      }
+      return null;
+    } catch (error) {
+      ctx.logger?.warn(`Skill lookup failed for ${preset}: ${messageOf(error)}`);
+      return null;
+    }
+  }
 
   async function scan(mode: { id: string; broken?: string }, refresh: boolean) {
     const key = mode.id;
@@ -127,13 +147,8 @@ export function apply(ctx: HostContext): void {
       const snapshot = await skills.snapshot({
         scope: lease.key,
       });
-      const tools = ctx.get('tools') as
-        { schemas(scope: unknown): { name: string }[] } | undefined;
       const value = {
-        hasSkillTool:
-          tools
-            ?.schemas(lease.key)
-            .some((schema) => schema.name === 'skill') === true,
+        hasSkillTool: hasSkillTool(lease.key, mode.id),
         skills: snapshot.skills.map((skill) => {
           // Packaged providers such as Office expose their instruction directory
           // without a path field. They are file-backed Skills all the same.
@@ -166,7 +181,7 @@ export function apply(ctx: HostContext): void {
     const declared = declarations(ctx.configEditor);
     const scanned: {
       id: string;
-      hasSkillTool: boolean;
+      hasSkillTool: boolean | null;
       skills: CatalogEntry[];
       error?: string;
     }[] = [];
@@ -211,7 +226,7 @@ export function apply(ctx: HostContext): void {
             ? { isDefault: true }
             : {}),
           editable: declared.has(mode.id),
-          hasSkillTool: found?.hasSkillTool === true,
+          hasSkillTool: found?.hasSkillTool ?? null,
           ...(found?.hasSkillTool === true
             ? {
                 tokens: catalogTokens(

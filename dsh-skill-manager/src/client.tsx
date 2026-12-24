@@ -18,7 +18,7 @@ interface Mode {
   name?: string;
   isDefault?: boolean;
   editable: boolean;
-  hasSkillTool: boolean;
+  hasSkillTool: boolean | null;
   tokens?: number;
 }
 interface Skill {
@@ -268,7 +268,7 @@ export function apply(ctx: ClientContext): void {
       }
     };
     const reason = (mode: Mode, skill: Skill) => {
-      if (!mode.hasSkillTool)
+      if (mode.hasSkillTool === false)
         return text('noTool', { mode: modeName(mode.id) });
       if (skill.modes[mode.id] === undefined)
         return text('missing', { mode: modeName(mode.id) });
@@ -342,10 +342,10 @@ export function apply(ctx: ClientContext): void {
             {text('noRegistry')}
           </p>
         )}
-        {data && chosen !== undefined && !chosen.hasSkillTool && (
+        {data && chosen !== undefined && chosen.hasSkillTool === false && (
           <p>{text('noTool', { mode: modeName(chosen.id) })}</p>
         )}
-        {data && (chosen === undefined || chosen.hasSkillTool) && (
+        {data && chosen?.hasSkillTool !== false && (
           <div className="psm-scroll">
             <table>
               <thead>
