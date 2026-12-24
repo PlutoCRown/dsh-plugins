@@ -17,6 +17,12 @@ afterEach(async () => {
 const listingSchema = z.object({
   ok: z.literal(true),
   value: z.object({
+    errors: z.record(z.string(), z.string()),
+    modes: z.array(z.object({
+      id: z.string(),
+      hasSkillTool: z.boolean().nullable(),
+      tokens: z.number().optional(),
+    })),
     skills: z.array(z.object({
       name: z.string(),
       description: z.string().optional(),
@@ -29,7 +35,15 @@ const savedSchema = z.object({
   value: z.object({ failed: z.string().optional() }),
 });
 
-async function fixture(origin: 'file' | 'bundled' | 'virtual' = 'file', savedAgent = false) {
+const directTools = {
+  get(name: string) { return name === 'skill' ? { name } : undefined; },
+};
+
+async function fixture(
+  origin: 'file' | 'bundled' | 'virtual' = 'file',
+  savedAgent = false,
+  tools: object = directTools,
+) {
   const directory = await mkdtemp(join(tmpdir(), 'skill-manager-api-'));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = directory;
@@ -79,7 +93,7 @@ async function fixture(origin: 'file' | 'bundled' | 'virtual' = 'file', savedAge
       service = parsed;
     },
     get(name) {
-      if (name === 'tools') return { schemas: () => [{ name: 'skill' }] };
+      if (name === 'tools') return tools;
       if (name !== 'skills') return undefined;
       return {
         async snapshot({ scope }: { scope: string }) {
@@ -114,6 +128,50 @@ async function fixture(origin: 'file' | 'bundled' | 'virtual' = 'file', savedAge
     get leases() { return leases; },
   };
 }
+
+const rootTools = {
+  get(name: string, scope: string) {
+    const entry = scope === 'standard' ? 'skill' : 'run_code';
+    return name === entry ? { name } : undefined;
+  },
+};
+
+test('list keeps Standard, full PTC and unregistered preset snapshots distinct', async () => {
+  const f = await fixture('file', false, {
+    ...rootTools,
+    getRegistration(name: string, scope: string) {
+      return name === 'skill' && (scope === 'standard' || scope === 'ptc')
+        ? { name } : undefined;
+    },
+  });
+  f.configs.push({ id: 'ptc', plugins: [] });
+  const result = await f.list();
+  expect(result.errors).toEqual({});
+  expect(result.skills[0]?.modes).toEqual({ standard: 'on', minimal: 'on', ptc: 'on' });
+  expect(result.modes.map(({ id, hasSkillTool }) => [id, hasSkillTool])).toEqual([
+    ['standard', true], ['minimal', false], ['ptc', true],
+  ]);
+  expect(result.modes[1]?.tokens).toBeUndefined();
+  expect(f.leases).toBe(0);
+});
+
+test('a root-only lookup cannot establish which tools run_code binds', async () => {
+  const f = await fixture('file', false, rootTools);
+  const result = await f.list();
+  expect(result.modes.map((mode) => mode.hasSkillTool)).toEqual([true, null]);
+  expect(result.modes[1]?.tokens).toBeUndefined();
+  expect(result.skills[0]?.modes).toEqual({ standard: 'on', minimal: 'on' });
+});
+
+test('tool lookup failures do not discard a successful snapshot', async () => {
+  const f = await fixture('file', false, {
+    get() { throw new Error('root unavailable'); },
+  });
+  const result = await f.list();
+  expect(result.skills[0]?.modes).toEqual({ standard: 'on', minimal: 'on' });
+  expect(result.modes[0]?.hasSkillTool).toBeNull();
+  expect(f.leases).toBe(0);
+});
 
 test.each(['file', 'bundled'] as const)('%s Skill states are immediately visible on reread, including returning to on; other presets retain their cached snapshots', async (origin) => {
   const f = await fixture(origin);
