@@ -21,6 +21,14 @@ import {
   type ResourceDeps,
   type RunAgentMainHandle,
 } from '@eyaeya/xgg-core';
+import {
+  AutomationPlans,
+  automationSchema,
+  permissions,
+  writeMethods,
+  type AutomationRequest,
+} from './automation.js';
+import { AutomationError } from './graph.js';
 import { Store, writePrivate } from './store.js';
 import type { Auth } from './auth.js';
 import { startReadSession } from './agent-session.js';
@@ -54,11 +62,17 @@ export const querySchema = z.discriminatedUnion('command', [
   z.object({ command: z.literal('backup.export') }).strict(),
 ]);
 export type GatewayQuery = z.infer<typeof querySchema>;
+function isChange(
+  args: GatewayQuery | AutomationRequest,
+): args is Exclude<AutomationRequest, { command: 'apply' }> {
+  return Object.hasOwn(writeMethods, args.command);
+}
 export interface AgentStatus {
   enabled: boolean;
   connected: boolean;
   connecting: boolean;
-  readOnly: true;
+  readOnly: boolean;
+  permissions: ReturnType<typeof permissions>;
   sdkVersion: string;
   gatewayUrl: string;
 }
@@ -82,6 +96,8 @@ export class GatewayAgent {
   private chain: Promise<unknown> = Promise.resolve();
   private running?: { host: string; handle: RunAgentMainHandle };
   private connecting = false;
+  private plans = new AutomationPlans();
+  private grant?: { method: string; leaseId: string; signal: AbortSignal };
   constructor(
     readonly store: Store,
     private auth: Pick<Auth, 'status' | 'agentPasscode'>,
@@ -102,7 +118,10 @@ export class GatewayAgent {
         this.running.host === new URL(settings.gatewayUrl).origin,
       ),
       connecting: this.connecting,
-      readOnly: true,
+      readOnly:
+        !settings.agentEnabled ||
+        !Object.values(permissions(settings)).some(Boolean),
+      permissions: permissions(settings),
       sdkVersion: VERSION,
       gatewayUrl: settings.gatewayUrl,
     };
@@ -113,6 +132,8 @@ export class GatewayAgent {
     if (running) await running.handle.stop();
   }
   invalidate(): Promise<void> {
+    this.plans.clear();
+    this.grant = undefined;
     this.controller.abort();
     this.controller = new AbortController();
     return this.enqueue(() => this.stopSession());
@@ -134,6 +155,18 @@ export class GatewayAgent {
         directory: this.store.directory,
         signal,
         passcode: (signal) => this.auth.agentPasscode(signal),
+        consumeWrite: (method, leaseId) => {
+          const pending = this.grant;
+          if (
+            !pending ||
+            pending.signal.aborted ||
+            pending.leaseId !== leaseId ||
+            pending.method !== method
+          )
+            return false;
+          this.grant = undefined;
+          return true;
+        },
         rpcTimeoutMs: this.dependencies.rpcTimeoutMs,
       });
       if (signal.aborted || this.closed) {
@@ -153,7 +186,21 @@ export class GatewayAgent {
     }
   }
   async query(input: unknown, caller: AbortSignal): Promise<unknown> {
-    const args = querySchema.parse(input);
+    return this.execute(querySchema.parse(input), caller, '');
+  }
+  async automate(
+    input: unknown,
+    caller: AbortSignal,
+    owner: string,
+  ): Promise<unknown> {
+    if (!owner) throw new AutomationError('自动化编排需要 DSH 会话。');
+    return this.execute(automationSchema.parse(input), caller, owner);
+  }
+  private async execute(
+    args: GatewayQuery | AutomationRequest,
+    caller: AbortSignal,
+    owner: string,
+  ): Promise<unknown> {
     if (this.closed) return Promise.reject(new Error('小米网关插件已卸载。'));
     caller.throwIfAborted();
     if (args.command === 'status') return this.status();
@@ -166,7 +213,11 @@ export class GatewayAgent {
       signal.throwIfAborted();
       const settings = await this.store.settings();
       if (!settings.agentEnabled)
-        throw new Error('请先在小米网关设置中开启 Agent 只读查询。');
+        throw new Error('请先在小米网关设置中开启 Agent 查询网关。');
+      const plan =
+        args.command === 'apply'
+          ? this.plans.take(args.planId, owner, settings)
+          : undefined;
       const host = new URL(settings.gatewayUrl).origin;
       const startedAt = new Date().toISOString();
       try {
@@ -202,25 +253,74 @@ export class GatewayAgent {
             signal.addEventListener('abort', close, { once: true });
             return {
               close,
-              request(method, params, options) {
+              request: async (method, params, options) => {
                 signal.throwIfAborted();
-                return client.request(method, params, options);
+                if (options?.kind !== 'write')
+                  return client.request(method, params, options);
+                if (
+                  !plan ||
+                  !options.leaseId ||
+                  !writeMethods[plan.change.command].includes(method) ||
+                  (method === '/api/deleteVar' &&
+                    !plan.required.includes('agentVariables'))
+                )
+                  throw new AutomationError('未授权的网关写入。');
+                const current = await this.store.settings();
+                signal.throwIfAborted();
+                if (
+                  Date.now() >= plan.expires ||
+                  !current.agentEnabled ||
+                  current.gatewayUrl !== settings.gatewayUrl ||
+                  current.gatewayDid !== settings.gatewayDid ||
+                  plan.required.some((key) => !current[key])
+                )
+                  throw new AutomationError('网关或权限已更改。');
+                // A grant belongs to a single SDK call on its connection-bound lease.
+                this.grant = { method, leaseId: options.leaseId, signal };
+                try {
+                  return await client.request(method, params, options);
+                } finally {
+                  this.grant = undefined;
+                }
               },
             };
           },
         };
-        const result = await this.read(args, deps);
+        const context = { deps, spec: this.dependencies.spec ?? getDeviceSpec };
+        let result: unknown;
+        if (plan)
+          result = await this.plans.apply(
+            plan,
+            context,
+            this.store.directory,
+            signal,
+          );
+        else if (isChange(args))
+          result = await this.plans.preview(
+            args,
+            owner,
+            settings,
+            context,
+            signal,
+          );
+        else if (args.command !== 'apply') result = await this.read(args, deps);
         signal.throwIfAborted();
         return {
           source: 'xiaomi-central-hub',
           startedAt,
           completedAt: new Date().toISOString(),
           gatewayUrl: settings.gatewayUrl,
-          readOnly: true,
+          readOnly: !plan,
           result,
         };
       } catch (error) {
+        if (error instanceof AutomationError || error instanceof z.ZodError)
+          throw error;
         signal.throwIfAborted();
+        if (plan || isChange(args))
+          throw new AutomationError(
+            '未写入。请检查网关连接、设备规格、变量及备份目录。',
+          );
         throw queryError(error);
       }
     });

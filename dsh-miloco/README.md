@@ -23,7 +23,7 @@ bun run validate
 dsh plugin --profile web add "link:$PWD"
 ```
 
-按当前 DSH 部署方式重新加载 Web host 后，bundle 出现在“插件”管理页，设置导航出现 **Miloco 米家**。bundle 在 Host 层注册 `miloco_cli`、`mihome_automation` 工具及 `miloco-devices`、`mihome-automation` Skill，普通会话与子 Agent 按 DSH 的作用域规则继承，仍受各自工具限制约束。使用原生 `skill` 工具加载相应技能即可，不添加专用预设，也无需在各预设里重复加载 `/tools`。
+按当前 DSH 部署方式重新加载 Web host 后，bundle 出现在“插件”管理页，设置导航出现 **Miloco 米家**。bundle 在 Host 层注册 `miloco_cli`、`mihome_automation` 工具及 `miloco-devices`、`mihome-automation`、`miloco-event-history` Skill，普通会话与子 Agent 按 DSH 的作用域规则继承，仍受各自工具限制约束。使用原生 `skill` 工具加载相应技能即可，不添加专用预设，也无需在各预设里重复加载 `/tools`。
 
 bundle 显式启用 Host 层原生 `tool-skill`，因此没有自行挂载技能加载器的 Minimal 等预设也能加载共享 Skill。已有的预设作用域注册仍按原生规则覆盖 Host 层，Agent 自身的工具限制照常生效。
 
@@ -84,6 +84,40 @@ bun run verify:package
 
 ## Miloco → DSH 事件
 
+在 **设置 → Miloco 米家 → 事件映射** 按 Event Key 编辑消息模板和投送方式。默认的 `occupancy.entered` 表示有人，`occupancy.exited` 表示无人。把两个键分别填在 Miloco 状态任务的进入、退出意图中。意图留空会跳过回调。旧 Radar 任务的有人、无人描述也能识别。
+
+- 模板可写成 `[{{timestamp}}] {{room}}进入{{state}}状态。消息来源：{{device}}。上段{{previousState}}状态持续时间：{{duration}} min。`。`{{timestamp}}` 使用 DSH 主机的本地时间和时区偏移。按顺序取 Miloco 的 `actual_exited_at`、`actual_started_at` 或事件的 `at`，都无效时使用插件接收时间。插件用同一时间按设备计算状态持续分钟数。首次收到时显示“未知”。缺少房间名时按设备 ID 只读查询本机 Miloco 的设备目录。
+- 自定义事件可以只写键，或用一行 JSON 传参数，例如 `{"eventKey":"door.open","room":"玄关","device":"门磁"}`。模板用 `{{参数名}}` 引用字符串、数字或布尔值。另有 `{{eventKey}}`、`{{timestamp}}` 和 `{{time}}`（优先使用通知头的时分秒）。缺失变量留空，变量值不作二次展开。未映射或渲染为空的事件不会进入会话。
+- 只将模板结果作为消息正文，来源和权限保存在消息元数据中。事件不能授予设备控制权限。
+
+| 投送方式 | 空闲时 | 运行中 |
+| --- | --- | --- |
+| 仅上下文（Context Only） | 不唤醒，等下次会话执行时读取 | 立即注入，下一步可读取 |
+| 排队执行（Follow up） | 启动新一轮 | 当前轮结束后启动新一轮 |
+| 即时插入（Steer） | 启动新一轮 | 下一步读取，宿主不支持时按 Follow up 处理 |
+
+新建映射默认选择 Context Only。旧配置的 Steer 开关分别对应 Steer 和 Follow up。Context Only 直接调用 DSH 的 `inject`，入队成功即确认，不等待回复。宿主不支持注入时返回失败，不会改用会唤醒 AI 的方式。取消会话可能清除尚未读取的上下文。
+
+### 在 DSH 查询设备事件历史
+
+加载 `miloco-event-history`，技能会提供当前 profile 下 `data/plutocrown-miloco/event-history/` 的实际路径。每天一个 `YYYY-MM-DD.jsonl` 纯文本文件，每行一个已识别的事件。按主机本地日期分组，按 `timestamp` 排序。用 `rg -F '"eventKey":"wearable.wake"'` 等筛选，再解析 JSON 统计。手工补录的 Miloco 规则历史可使用独立的 `rules-YYYY-MM-DD.jsonl`，单独核对，避免与接收记录重复统计。
+
+日志在选择目标会话前写入。按请求 ID 和批内序号识别事件。记录来源、时间依据、事件键、可用的房间和设备名、状态、上一段分钟数、模板结果与投送方式。`disposition` 表示匹配、过滤或跳过原因，投送结果仍由 `deliveries.json` 维护。日志包含家庭活动和模板正文，按当前用户私有权限保存，不自动清理。避免在模板中写入凭据。
+
+日志只覆盖插件收到的有效事件。未开启推送、未到达插件、无法解析为事件键或网关离线期间的变化无法从接收日志恢复。需核对 Miloco 端的触发历史时，使用 `miloco-devices` 查询规则日志。
+
+### 用中枢网关中转米家事件
+
+当设备仅出现在米家自动化中时，可让米家发送中枢网关的虚拟事件，使用同一套模板和会话投送逻辑。这条路径依赖同一 DSH profile 中的「小米网关」插件及其 Agent 只读查询权限。开启「接收设备事件」后，网关来源独立工作，无需对外开放 Webhook。
+
+1. 在米家自动化的动作中，选择中枢网关的「产生虚拟事件」，例如事件名 `wearable.wake`。保留原规则的时间和前提条件。
+2. 在极客版创建独立的全局数值变量，初值为 0。用「事件发生或状态更新」监听网关的「虚拟事件发生」，事件名称须完全匹配。连接到「数值运算」，把变量加 1 写回自身。
+3. 在「事件映射」添加对应的 Event Key 和消息模板，勾选「中枢网关计数器」，填写极客版规则 ID、数值运算节点 ID、全局变量 ID。可通过小米网关的规则查询查看 ID。模板可用 `{{time}}` 和 `{{count}}`，分别取自网关日志时间与计数值。普通 Webhook 不能代替此来源。
+4. 刷新设置查看最近检查时间。正常每 15 秒读一次本地变量，只有增加时才核对对应规则与节点的日志。适合低频事件。两次读取之间的多次变化只取最新一次。日志可能稍后写入，超过 2 分钟的记录不回放。首次连接、重新加载或长时间离线后从当前值开始，停用期间的事件不补发。
+5. 删除该映射即可停止这项投送。彻底移除时再删除米家中追加的虚拟事件动作，以及专用的极客版规则和变量。
+
+### 接收 Miloco 原生 Webhook
+
 开启“接收设备事件”，填写 Miloco 能访问的 DSH 地址。以下示例适用于同机部署。
 
 ```text
@@ -94,13 +128,13 @@ http://127.0.0.1:3080/plutocrown-miloco/webhook
 
 远程部署可在本机 Miloco 配置副本上完成配置，再将三个 `agent` 字段安全合并到远程 Miloco 的配置，保留远程服务自身的账号与其他设置。URL 必须从 Miloco 主机可达，远程部署不可使用指向 DSH 的 `127.0.0.1`。HTTP 令牌只能通过可信网络传输；跨不可信网络时配置 HTTPS。不得提交或公开 `config.json`。
 
-只有专用 Webhook 由插件独立校验当前 profile 的 Bearer 令牌，无需 DSH 登录 cookie。设置、设备和历史接口仍受 DSH 原生鉴权保护。协议为 Bearer 鉴权的 `POST /plutocrown-miloco/webhook`，仅接收 Miloco 原生 `{ action: "agent", payload: { message, sessionKey, lane, traceId, idempotencyKey, timeoutMs } }`，返回 `{ code, message, data: { runId, status } }`，状态分别为 `ok`、`error`、`timeout`。优先以 `idempotencyKey` 去重，缺省使用 `traceId`，事件 ID 使用 `miloco-` 前缀。等待上限为 90 秒或请求的更短期限。
+只有专用 Webhook 由插件独立校验当前 profile 的 Bearer 令牌，无需 DSH 登录 cookie。设置、设备和历史接口仍受 DSH 原生鉴权保护。协议为 Bearer 鉴权的 `POST /plutocrown-miloco/webhook`，仅接收 Miloco 原生 `{ action: "agent", payload: { message, sessionKey, lane, traceId, idempotencyKey, timeoutMs } }`，返回 `{ code, message, data: { runId, status } }`，状态分别为 `ok`、`error`、`timeout`。优先以 `idempotencyKey` 去重，缺省使用 `traceId`，事件 ID 使用 `miloco-` 前缀。Follow up 和 Steer 的等待上限为 90 秒或请求的更短期限。
 
 `sessionKey` 只记为外部来源，不改变插件保存的目标会话。推送关闭、无效令牌、超大请求与不支持的 IM 通道投递会被拒绝。事件以 `miloco-event` 来源和 `authority: data_only` 入队，不调用普通用户 prompt API。可选的 `get_trace` 返回 `unavailable`，不伪造指标；`reset_sessions` 不受支持，不允许事件入口删除用户会话。
 
 主会话选择接口为经过 DSH 登录和 Origin 校验的 `GET/POST /api/plutocrown-miloco/target`。POST 只接受 `sessionId`，校验目标会话后保存；普通设置更新不能覆盖它。新到达事件使用当时保存的目标，已入队事件保留原目标。切换主会话后，旧事件重试仍返回原投递记录，不会在新目标重放。
 
-相同事件 ID 的并发重试共享一次投递，同一目标会话的事件串行处理。通过 inbox claimed 的 RPC ID 关联原生 turn，仅收集对应会话与 turn 的结果。投递前先保存接受记录；进程中断、超时或插件卸载后的结果标为 `unconfirmed`，重试不自动重放可能已执行的事件。结果 ID 持久保留，不按短期内存缓存判重。
+相同事件 ID 的并发重试共享一次投递，事件按接收顺序登记并入队，无需等待上一轮结束即可接收 Steer。通过 inbox claimed 的 RPC ID 关联原生 turn，仅收集对应会话与 turn 的结果。投递前先保存接受记录；进程中断、超时或插件卸载后的结果标为 `unconfirmed`，重试不自动重放可能已执行的事件。结果 ID 持久保留，不按短期内存缓存判重。
 
 回滚时恢复 `dsh-webhook/previous-config.json`，然后重启 Miloco。关闭 bundle 不会删除 Miloco 账号或令牌。
 

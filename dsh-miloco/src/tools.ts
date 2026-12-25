@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { runCommand, validateArguments } from './backend.js';
 import { automationSchema } from './automation.js';
 export { validateArguments } from './backend.js';
+import { historyDirectory } from './store.js';
 import { dirname } from 'node:path';
 import type { HostContext, MilocoService, Tool } from './types.js';
 
@@ -32,9 +33,7 @@ export function createTools(service: MilocoService): Tool[] {
           settings.readOnly &&
           ['control', 'action', 'trigger'].includes(args[1])
         )
-          throw new Error(
-            '当前为只读模式，请在 Miloco 设置中开启设备控制。',
-          );
+          throw new Error('当前为只读模式，请在 Miloco 设置中开启设备控制。');
         return JSON.stringify(
           await runCommand(
             service.request.bind(service),
@@ -73,37 +72,43 @@ export function createTools(service: MilocoService): Tool[] {
           args.dry_run !== true
         )
           throw new Error('当前为只读模式；可用 dry_run 预览。');
-        return JSON.stringify(
-          await service.automation(args, execution.signal),
-        );
+        return JSON.stringify(await service.automation(args, execution.signal));
       },
     },
   ];
 }
 export async function apply(ctx: HostContext): Promise<void> {
   const service = ctx.get('plutocrownMiloco');
-  if (!service)
-    throw new Error('请先启用 @plutocrown/dsh-miloco bundle。');
+  if (!service) throw new Error('请先启用 @plutocrown/dsh-miloco bundle。');
   let disposed = false;
   const lifetime = new AbortController();
   ctx.on('dispose', () => {
     disposed = true;
     lifetime.abort();
   });
+  const descriptions = {
+    'miloco-devices':
+      '米家设备查询、属性与动作、手动场景、Miloco 任务状态和规则触发历史。',
+    'mihome-automation': '米家真实自动化读取与既有规则受控更新。',
+    'miloco-event-history':
+      '查询智能家居历史事件、房间有人无人变化、在场时长、手环醒来时间和网关事件，按日期或房间搜索本地日志。',
+  };
+  const directory = historyDirectory(service.directory);
   const skills = await Promise.all(
-    ['miloco-devices', 'mihome-automation'].map(async (skill) => {
+    Object.entries(descriptions).map(async ([skill, description]) => {
       const path = fileURLToPath(
         new URL(`../skills/${skill}/SKILL.md`, import.meta.url),
       );
+      const content = await readFile(path, 'utf8');
       return {
         name: skill,
-        description:
-          skill === 'miloco-devices'
-            ? '米家设备查询、属性与动作、手动场景、Miloco 任务状态和规则触发历史。'
-            : '米家真实自动化读取与既有规则受控更新。',
+        description,
         source: '@plutocrown/dsh-miloco',
         path,
-        content: await readFile(path, 'utf8'),
+        content: content.replace(
+          '{{EVENT_HISTORY_DIR}}',
+          () => `'${directory.replaceAll("'", "'\\''")}'`,
+        ),
         resourceBase: { kind: 'directory' as const, path: dirname(path) },
       };
     }),

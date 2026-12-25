@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { FollowUp } from './followup.js';
 import { DialogueLights } from './lights.js';
 import { Breeze } from './breeze.js';
-import { takeoverSchema } from './public.js';
+import { takeoverSchema, volumeSchema } from './public.js';
 import { Speech, VoiceSource, registerVoice } from './tools.js';
 import { z } from 'zod';
 import { Store, stateDirectory, validSession } from './store.js';
@@ -13,7 +13,13 @@ import { Transport } from './transport.js';
 import { messageOf, type HostContext } from './types.js';
 
 export const name = 'plutocrown-open-xiaoai';
-export const inject = ['connection', 'sessionController', 'tools', 'skills'];
+export const inject = [
+  'connection',
+  'sessionController',
+  'tools',
+  'skills',
+  'jobs',
+];
 export const API = '/api/plutocrown-open-xiaoai/';
 export async function apply(ctx: HostContext): Promise<void> {
   const lifetime = new AbortController();
@@ -33,10 +39,13 @@ export async function apply(ctx: HostContext): Promise<void> {
     store,
     () => settings,
     createMessage,
-    (agent, message) => origin.mark(agent, message),
+    (agent, message, source) => {
+      origin.mark(agent, message, source);
+      if (settings.bargeIn) transport.duck();
+    },
   );
   const transport: Transport = new Transport(
-    (event, connection) => input.accept(event, connection, followup.owner),
+    (event, connection) => input.accept(event, connection),
     undefined,
     () => void lights.reset(),
   );
@@ -48,13 +57,15 @@ export async function apply(ctx: HostContext): Promise<void> {
     transport,
     home,
     () => settings,
-    (agent, text, signal) =>
+    (agent, text, signal, source) =>
       input.accept(
         { text, id: randomBytes(32).toString('hex') },
         { signal, async interrupt() {} },
-        agent,
+        { agent, origin: source },
       ),
   );
+  transport.onReference = (frame) => followup.reference(frame);
+  followup.onActivity = () => transport.duck();
   followup.onWaiting = (active) => lights.listening(active);
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle') {
@@ -68,11 +79,15 @@ export async function apply(ctx: HostContext): Promise<void> {
     () => settings,
     transport,
     (text, signal) => breeze.generate(text, signal),
-    (active) => {
-      followup.playback(active);
+    (active, agent, text) => {
+      followup.playback(active, agent, text);
       lights.playback(active);
     },
-    (active) => lights.synthesis(active),
+    (active) => {
+      followup.synthesis(active);
+      lights.synthesis(active);
+    },
+    ctx.jobs,
   );
   registerVoice(ctx, speech, origin, () => settings, createMessage);
   let queue: Promise<unknown> = Promise.resolve();
@@ -102,9 +117,11 @@ export async function apply(ctx: HostContext): Promise<void> {
     targetSession: settings.targetSession,
     takeover: settings.takeover,
     continuous: settings.continuous,
+    bargeIn: settings.bargeIn,
     dialogueLights: settings.dialogueLights,
     customWake: settings.customWake,
     breezeAutoStart: settings.breezeAutoStart,
+    breezeVolume: settings.breezeVolume,
   });
   const route = (
     path: string,
@@ -165,7 +182,17 @@ export async function apply(ctx: HostContext): Promise<void> {
         request.signal.throwIfAborted();
         const auto = settings.breezeAutoStart;
         settings = await store.update(value);
-        if (!settings.continuous || !settings.enabled || !settings.takeover)
+        if (
+          Object.keys(value).length === 1 &&
+          Object.hasOwn(value, 'breezeVolume')
+        )
+          return;
+        if (
+          (!settings.continuous && Object.hasOwn(value, 'continuous')) ||
+          (!settings.bargeIn && Object.hasOwn(value, 'bargeIn')) ||
+          !settings.enabled ||
+          !settings.takeover
+        )
           followup.stop();
         await lights.sync();
         if (auto && !settings.breezeAutoStart) await breeze.reset();
@@ -238,6 +265,7 @@ export async function apply(ctx: HostContext): Promise<void> {
     });
   });
   route('status', ['GET'], async () => ({
+    speakerVolume: await transport.readVolume(),
     ...transport.status,
     ...input.status,
     breezeState: breeze.state,
@@ -249,11 +277,21 @@ export async function apply(ctx: HostContext): Promise<void> {
     z.strictObject({}).parse(await body(request));
     return { url: transport.connectionUrl(settings) };
   });
+  route('volume', ['POST'], async (request) => {
+    const { volume } = z
+      .strictObject({ volume: volumeSchema })
+      .parse(await body(request));
+    return exclusive(async () => {
+      request.signal.throwIfAborted();
+      return { speakerVolume: await transport.setVolume(volume) };
+    });
+  });
   route('action', ['POST'], async (request) => {
     const value = z
       .strictObject({ action: z.unknown() })
       .parse(await body(request));
     await exclusive(async () => {
+      if (value.action === 'pause') speech.reset();
       if (value.action === 'mic_off' || value.action === 'reconnect') {
         followup.stop();
         await lights.reset();

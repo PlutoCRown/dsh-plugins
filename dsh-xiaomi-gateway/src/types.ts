@@ -8,6 +8,10 @@ export interface Settings {
   gatewayDid: string;
   autoLogin: boolean;
   agentEnabled: boolean;
+  agentEditRules: boolean;
+  agentToggleRules: boolean;
+  agentVariables: boolean;
+  agentDeleteRules: boolean;
 }
 export interface HostContext {
   get(name: 'profileContext'): Profile | undefined;
@@ -50,7 +54,10 @@ export interface GatewayTool {
     schema: { type: 'string' };
     render(args: unknown, value: string): { type: 'text'; text: string }[];
   };
-  execute(args: unknown, execution: { signal: AbortSignal }): Promise<string>;
+  execute(
+    args: unknown,
+    execution: { signal: AbortSignal; agent?: { session: { id: string } } },
+  ): Promise<string>;
 }
 export interface AuthStatus {
   authorized: boolean;

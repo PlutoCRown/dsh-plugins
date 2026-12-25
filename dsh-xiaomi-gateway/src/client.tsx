@@ -339,23 +339,6 @@ export function apply(ctx: ClientContext) {
                 >
                   {t('reload')}
                 </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async (signal) => {
-                      setSettings(await api('settings', settings, signal));
-                      setAgent(await api('agent/status', undefined, signal));
-                      setNotice(t('saved'));
-                      window.dispatchEvent(
-                        new Event('plutocrown-gateway-settings'),
-                      );
-                    })
-                  }
-                >
-                  {t('save')}
-                </Button>
               </div>
             </section>
             <section className="pcg-group" aria-label={t('agent')}>
@@ -366,7 +349,9 @@ export function apply(ctx: ClientContext) {
                     agent?.connecting
                       ? 'agentConnecting'
                       : agent?.connected
-                        ? 'agentConnected'
+                        ? agent.readOnly
+                          ? 'agentConnected'
+                          : 'agentWritable'
                         : 'agentDisconnected',
                   )}
                 </span>
@@ -385,8 +370,61 @@ export function apply(ctx: ClientContext) {
                   }
                 />
               </div>
+              {(
+                [
+                  'agentEditRules',
+                  'agentToggleRules',
+                  'agentVariables',
+                  'agentDeleteRules',
+                ] as const
+              ).map((key) => (
+                <div className="pcg-row" key={key}>
+                  <div className="pcg-row-text">
+                    <span>{t(key)}</span>
+                    <p className="pcg-hint">{t(key + 'Hint')}</p>
+                  </div>
+                  <Switch
+                    checked={settings[key]}
+                    label={t(key)}
+                    disabled={busy || !settings.agentEnabled}
+                    onChange={(allowed) =>
+                      setSettings(
+                        (value) => value && { ...value, [key]: allowed },
+                      )
+                    }
+                  />
+                </div>
+              ))}
               <p className="pcg-hint">{t('agentSaveHint')}</p>
               <div className="pcg-actions">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async (signal) => {
+                      const saved = await api<Settings>(
+                        'settings',
+                        settings,
+                        signal,
+                      );
+                      setSettings(saved);
+                      setAgent(await api('agent/status', undefined, signal));
+                      const reset =
+                        (settings.agentEditRules && !saved.agentEditRules) ||
+                        (settings.agentToggleRules &&
+                          !saved.agentToggleRules) ||
+                        (settings.agentVariables && !saved.agentVariables) ||
+                        (settings.agentDeleteRules && !saved.agentDeleteRules);
+                      setNotice(t(reset ? 'permissionsReset' : 'saved'));
+                      window.dispatchEvent(
+                        new Event('plutocrown-gateway-settings'),
+                      );
+                    })
+                  }
+                >
+                  {t('save')}
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"

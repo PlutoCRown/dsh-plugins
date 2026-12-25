@@ -17,6 +17,7 @@ for (const file of [
   'dist/server-process.js',
   'dist/server-data.js',
   'skills/miloco-devices/SKILL.md',
+  'skills/miloco-event-history/SKILL.md',
   'skills/mihome-automation/SKILL.md',
 ])
   await access(join(packed, file));

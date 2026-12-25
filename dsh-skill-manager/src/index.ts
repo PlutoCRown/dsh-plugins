@@ -34,6 +34,13 @@ interface SkillSnapshot {
   }[];
 }
 
+export interface HostServices {
+  skills: {
+    snapshot(options: { scope: unknown }): Promise<SkillSnapshot>;
+  };
+  tools: object;
+}
+
 export interface HostContext {
   logger?: { warn(message: string): void };
   configEditor: Parameters<typeof declarations>[0] & {
@@ -42,6 +49,10 @@ export interface HostContext {
   agentPresets: {
     defaultId?: string;
     list(): Promise<{ id: string; name?: string; broken?: string }[]>;
+    compositionInventory?(): Promise<{
+      id: string;
+      rows: readonly { moduleName: string; enabled: boolean | 'conditional' }[];
+    }[]>;
     acquireScope(
       id: string,
     ): Promise<{ key: unknown; [Symbol.asyncDispose](): Promise<void> }>;
@@ -56,7 +67,7 @@ export interface HostContext {
       }): () => void;
     };
   };
-  get(name: string): unknown;
+  get<K extends keyof HostServices>(name: K): HostServices[K] | undefined;
   provide(name: string, value: unknown): void;
   effect(setup: () => void | (() => void)): unknown;
 }
@@ -102,7 +113,7 @@ export function apply(ctx: HostContext): void {
 
   // A PTC root can bind skill without exposing it as a model entry.
   // null means the host cannot tell us whether the registration exists.
-  function hasSkillTool(scope: unknown, preset: string): boolean | null {
+  async function hasSkillTool(scope: unknown, preset: string): Promise<boolean | null> {
     try {
       const tools = ctx.get('tools');
       if (tools === undefined) return false;
@@ -111,7 +122,13 @@ export function apply(ctx: HostContext): void {
         return tools.getRegistration('skill', scope) !== undefined;
       if ('get' in tools && typeof tools.get === 'function') {
         if (tools.get('skill', scope) !== undefined) return true;
-        return tools.get('run_code', scope) === undefined ? false : null;
+        if (tools.get('run_code', scope) === undefined) return false;
+        const inventory = await ctx.agentPresets.compositionInventory?.();
+        const mode = inventory?.find((entry) => entry.id === preset);
+        if (!mode) return null;
+        const rows = mode.rows.filter((row) => row.moduleName === '@deepseek-ai/dsh-tool-skill');
+        if (rows.some((row) => row.enabled === true)) return true;
+        return rows.some((row) => row.enabled === 'conditional') ? null : false;
       }
       return null;
     } catch (error) {
@@ -131,14 +148,7 @@ export function apply(ctx: HostContext): void {
       return cached.value;
     if (mode.broken !== undefined)
       return { hasSkillTool: false, skills: [], error: mode.broken };
-    const skills = ctx.get('skills') as
-      | {
-          snapshot(options: {
-            scope: unknown;
-            cwd?: string;
-          }): Promise<SkillSnapshot>;
-        }
-      | undefined;
+    const skills = ctx.get('skills');
     if (skills === undefined) return { hasSkillTool: false, skills: [] };
     let lease:
       { key: unknown; [Symbol.asyncDispose](): Promise<void> } | undefined;
@@ -148,7 +158,7 @@ export function apply(ctx: HostContext): void {
         scope: lease.key,
       });
       const value = {
-        hasSkillTool: hasSkillTool(lease.key, mode.id),
+        hasSkillTool: await hasSkillTool(lease.key, mode.id),
         skills: snapshot.skills.map((skill) => {
           // Packaged providers such as Office expose their instruction directory
           // without a path field. They are file-backed Skills all the same.

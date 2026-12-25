@@ -10,6 +10,7 @@ export interface Settings {
   pushEnabled: boolean;
   targetSession: string;
   pushToken: string;
+  eventMappings: import('./event-templates.js').EventMapping[];
 }
 export interface AccountStatus {
   connected: boolean;
@@ -32,6 +33,9 @@ export interface ToolExecution {
 }
 export interface Agent {
   session: { id: string; header?: { agentPreset?: string } };
+  status?: string;
+  inject?(message: unknown): void;
+  steer?(message: unknown): void;
   followup(message: unknown): void;
 }
 export interface SessionEvent {
@@ -43,6 +47,7 @@ export interface SessionEvent {
   };
 }
 export interface EventInput {
+  gatewaySource?: string;
   id: string;
   text: string;
   lane?: string;
@@ -54,6 +59,7 @@ export interface Delivery {
   status: 'accepted' | 'completed' | 'failed' | 'unconfirmed';
   sessionId: string;
   reply?: string;
+  transitions?: import('./events.js').Transition[];
 }
 export interface Tool {
   name: string;
@@ -84,6 +90,13 @@ export interface MilocoService {
   directory: string;
 }
 export interface HostContext {
+  inject(
+    deps: ['plutocrownGateway'],
+    mount: (ctx: {
+      plutocrownGateway: import('./gateway-events.js').GatewayReader;
+      effect(setup: () => () => void): unknown;
+    }) => void,
+  ): unknown;
   get(name: 'profileContext'): Profile | undefined;
   get(name: 'plutocrownMiloco'): MilocoService | undefined;
   provide(name: string, value: unknown): void;

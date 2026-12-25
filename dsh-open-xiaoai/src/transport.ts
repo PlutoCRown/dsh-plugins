@@ -1,8 +1,11 @@
 import { z } from 'zod';
+import { Playback } from './playback.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer, type Server } from 'node:http';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
+import volumeScript from './volume.sh' with { type: 'text' };
+import { volumeSchema } from './public.js';
 import { COMMANDS, recognition } from './protocol.js';
 import { lightCommand, type Effect } from './lights.js';
 import type { Recognition, Settings, TransportStatus } from './types.js';
@@ -23,6 +26,13 @@ const shellResult = z.object({
   exit_code: z.literal(0),
   stdout: z.string().optional(),
 });
+const deviceVolume = z
+  .string()
+  .trim()
+  .regex(/^\d{1,3}$/)
+  .transform(Number)
+  .pipe(volumeSchema);
+const volumeCommand = (args: string) => `set -- ${args}\n${volumeScript}`;
 const playing = z.enum(['Playing', 'Paused', 'Idle']);
 const record = z.object({
   tag: z.literal('record'),
@@ -360,30 +370,66 @@ export class Transport {
     this.recording = operation.catch(() => {});
     return operation;
   }
-  async say(text: string, signal: AbortSignal) {
+  private async volume(args: string) {
+    const peer = this.peer;
+    if (!peer || !this.status.ready) throw new Error('音箱未就绪。');
+    const output = await this.run(volumeCommand(args), peer);
+    if (peer !== this.peer) throw new Error('音箱连接已变更。');
+    return deviceVolume.parse(output);
+  }
+  async readVolume() {
+    if (!this.status.ready) return null;
+    return this.volume('read').catch(() => null);
+  }
+  async setVolume(level: number) {
+    return this.volume(`set ${level}`);
+  }
+  async say(text: string, signal: AbortSignal, volume?: number) {
     signal.throwIfAborted();
     // POSIX single-quoted argument, including literal apostrophes. No model-provided command.
     const quoted = text.replaceAll("'", "'\\''");
     // LX06's last shell status belongs to the optional music resume, even
     // after miplayer succeeded. Capture the actual player status in this RPC's
     // shell, without patching the firmware or tolerating arbitrary exit 1s.
+    // Only override the player itself, after music pauses and before it resumes.
+    const id = randomUUID();
+    const player =
+      volume === undefined
+        ? 'command miplayer "$@"; dsh_play_rc=$?'
+        : [
+            `dsh_volume begin ${id} ${volume} 125`,
+            'dsh_play_rc=$?',
+            'if [ "$dsh_play_rc" = 0 ]; then command miplayer "$@"; dsh_play_rc=$?; fi',
+            `dsh_volume end ${id}`,
+            'if [ "$?" != 0 ]; then dsh_play_rc=1; fi',
+          ].join('\n');
     const command =
       this.status.model === 'LX06'
         ? [
             `set -- '${quoted}'`,
-            'miplayer() { command miplayer "$@"; dsh_play_rc=$?; return "$dsh_play_rc"; }',
+            ...(volume === undefined
+              ? []
+              : [`dsh_volume() (\n${volumeScript}\n)`]),
+            `miplayer() {\n${player}\nreturn "$dsh_play_rc"\n}`,
             '. /usr/sbin/tts_play.sh',
             'dsh_script_rc=$?',
             'exit "${dsh_play_rc:-$dsh_script_rc}"',
           ].join('\n')
         : `/usr/sbin/tts_play.sh '${quoted}'`;
+    if (volume !== undefined && this.status.model !== 'LX06')
+      throw new Error('原声临时音量需要 LX06。');
     const response = await this.run(command);
     const status = response.match(/"code"\s*:\s*(-?\d+)/);
     if (status && status[1] !== '0') throw new Error('音箱拒绝播放。');
     signal.throwIfAborted();
   }
   private stream?: AbortController;
-  async play(samples: Buffer, signal: AbortSignal) {
+  private playback?: Playback;
+  onReference?: (frame: Buffer) => void;
+  duck() {
+    this.playback?.voice();
+  }
+  async play(samples: Buffer, signal: AbortSignal, volume: number) {
     const peer = this.peer;
     if (!peer || !this.status.ready) throw new Error('音箱未就绪。');
     if (this.stream) throw new Error('正在播放其他语音。');
@@ -392,9 +438,33 @@ export class Transport {
       signal,
       peer.lifetime.signal,
       control.signal,
+      // Bound microphone and mixer ownership even under continuous room noise.
+      AbortSignal.timeout(Math.ceil(samples.length / 48) + 120_000),
     ]);
     active.throwIfAborted();
     this.stream = control;
+    const id = randomUUID();
+    const timeout = Math.ceil(samples.length / 48000) + 5;
+    try {
+      await this.run(volumeCommand(`begin ${id} ${volume} ${timeout}`), peer);
+      active.throwIfAborted();
+      await this.streamPcm(samples, active, peer, id, timeout);
+    } finally {
+      try {
+        if (this.peer === peer)
+          await this.run(volumeCommand(`end ${id}`), peer);
+      } finally {
+        this.stream = undefined;
+      }
+    }
+  }
+  private async streamPcm(
+    samples: Buffer,
+    active: AbortSignal,
+    peer: Peer,
+    id: string,
+    timeout: number,
+  ) {
     try {
       await this.rpc(
         'start_play',
@@ -410,14 +480,25 @@ export class Transport {
       );
       // The Open-XiaoAI client expects a binary JSON Stream, not an AppMessage envelope.
       // Pace 40 ms chunks so its aplay queue cannot overrun or time out on long clips.
-      const start = performance.now();
-      for (let at = 0; at < samples.length; at += 1920) {
+      const playback = (this.playback = new Playback(samples));
+      let due = performance.now();
+      let renewAt = due + (timeout - 3) * 1000;
+      for (;;) {
         active.throwIfAborted();
+        const data = playback.next();
+        if (!data) break;
+        if (performance.now() >= renewAt) {
+          // A pause can outlive the original volume watchdog.
+          await this.run(volumeCommand(`extend ${id}`), peer);
+          active.throwIfAborted();
+          renewAt = performance.now() + 5000;
+        }
+        this.onReference?.(data);
         const frame = Buffer.from(
           JSON.stringify({
             id: randomUUID(),
             tag: 'play',
-            bytes: [...samples.subarray(at, at + 1920)],
+            bytes: [...data],
           }),
         );
         await new Promise<void>((resolve, reject) =>
@@ -425,18 +506,15 @@ export class Transport {
             error ? reject(error) : resolve(),
           ),
         );
-        const due = start + Math.min(at + 1920, samples.length) / 48;
+        due = Math.max(due, performance.now() - 40) + data.length / 48;
         await delay(Math.max(0, due - performance.now()), undefined, {
           signal: active,
         });
       }
       await delay(120, undefined, { signal: active });
     } finally {
-      try {
-        if (this.peer === peer) await this.rpc('stop_play', undefined, peer);
-      } finally {
-        this.stream = undefined;
-      }
+      this.playback = undefined;
+      if (this.peer === peer) await this.rpc('stop_play', undefined, peer);
     }
   }
   async light(effect: Effect) {

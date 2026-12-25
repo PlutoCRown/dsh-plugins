@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, test, setSystemTime } from 'bun:test';
 import { mkdtemp, rm, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCipheriv, createDecipheriv } from 'node:crypto';
@@ -16,7 +16,7 @@ import { MiHome } from '../src/cloud.js';
 import { Auth } from '../src/auth.js';
 import { GatewayAgent } from '../src/agent.js';
 import { startReadSession } from '../src/agent-session.js';
-import { createTool } from '../src/tools.js';
+import { createTool, createAutomationTool } from '../src/tools.js';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -42,7 +42,9 @@ const graph = { id: cfg.id, cfg, nodes: [] };
 const responseFile = z.object({ result: z.object({ file: z.string() }) });
 
 /** Independent fixture encoder: exercise upstream JPAKE + encrypted DATA + real private IPC. */
-async function fixture() {
+async function fixture(
+  simulate?: (method: string, params: Record<string, unknown>) => unknown,
+) {
   const dir = await directory();
   const store = new Store(join(dir, 'profile'), { agentEnabled: true });
   const calls: string[] = [];
@@ -63,7 +65,34 @@ async function fixture() {
       },
     },
     {
-      rpcTimeoutMs: 300,
+      rpcTimeoutMs: 700,
+      spec: async (urn) => ({
+        type: urn,
+        description: 'test',
+        services: [
+          {
+            iid: 2,
+            type: 'urn:miot-spec-v2:service:test',
+            description: 'test',
+            properties: [
+              {
+                iid: 1,
+                type: 'urn:miot-spec-v2:property:test',
+                description: 'test',
+                format: 'bool',
+                access: ['read', 'notify', 'write'],
+              },
+              {
+                iid: 2,
+                type: 'urn:miot-spec-v2:property:test',
+                description: 'test',
+                format: 'bool',
+                access: ['read'],
+              },
+            ],
+          },
+        ],
+      }),
       start: async (options) => {
         starts++;
         const [client, server] = makeFakeTransportPair();
@@ -114,34 +143,38 @@ async function fixture() {
               .parse(JSON.parse(inflateRawSync(plain.subarray(4)).toString()));
             calls.push(request.method);
             if (hang) continue;
-            const result = (() => {
-              switch (request.method) {
-                case '/api/getGraphList':
-                  return [cfg];
-                case '/api/getGraph':
-                  return { id: 'rule1', nodes: [] };
-                case '/api/getDevList':
-                  return {};
-                case '/api/getVarScopeList':
-                  return { scopes: ['global'] };
-                case '/api/getVarList':
-                  return {
-                    value1: {
-                      type: 'number',
-                      value: 7,
-                      userData: { name: 'Fixture' },
-                    },
-                  };
-                case '/api/getVarValue':
-                  return { value: 7 };
-                case '/api/getLog':
-                  return request.params.num === 0
-                    ? '3|1700000000000|i|rule1|node1|success\nunparsed-sensitive-content'
-                    : '';
-                default:
-                  throw new Error('Unexpected fixture RPC: ' + request.method);
-              }
-            })();
+            const result =
+              simulate?.(request.method, request.params) ??
+              (() => {
+                switch (request.method) {
+                  case '/api/getGraphList':
+                    return [cfg];
+                  case '/api/getGraph':
+                    return { id: 'rule1', nodes: [] };
+                  case '/api/getDevList':
+                    return {};
+                  case '/api/getVarScopeList':
+                    return { scopes: ['global'] };
+                  case '/api/getVarList':
+                    return {
+                      value1: {
+                        type: 'number',
+                        value: 7,
+                        userData: { name: 'Fixture' },
+                      },
+                    };
+                  case '/api/getVarValue':
+                    return { value: 7 };
+                  case '/api/getLog':
+                    return request.params.num === 0
+                      ? '3|1700000000000|i|rule1|node1|success\nunparsed-sensitive-content'
+                      : '';
+                  default:
+                    throw new Error(
+                      'Unexpected fixture RPC: ' + request.method,
+                    );
+                }
+              })();
             const json = Buffer.from(
               JSON.stringify(
                 fail
@@ -452,4 +485,327 @@ test('an unresponsive gateway has a bounded RPC deadline and can still be cleanl
   ).rejects.toThrow('只读查询未完成');
   await f.agent.close();
   await expect(stat(f.socket())).rejects.toThrow();
+});
+
+const testGraph = z.object({
+  id: z.string(),
+  cfg: z.object({
+    id: z.string(),
+    userData: z.looseObject({ name: z.string() }),
+    enable: z.boolean(),
+    uiType: z.string(),
+  }),
+  nodes: z.array(z.looseObject({ id: z.string() })),
+});
+const sensorRule = {
+  command: 'rules.create',
+  name: 'Delay',
+  id: '123',
+  nodes: [
+    {
+      id: 'sensor',
+      type: 'deviceInput',
+      cfg: { name: 'Trigger' },
+      props: {
+        did: 'sensor1',
+        siid: 2,
+        piid: 1,
+        dtype: 'boolean',
+        operator: '=',
+        v1: false,
+      },
+      outputs: { output: ['wait.input'] },
+    },
+    {
+      id: 'wait',
+      type: 'statusLast',
+      cfg: { name: '5 min', unit: 'min', value: 5 },
+      inputs: { input: null },
+      props: { timeout: 300000 },
+      outputs: { output: ['off.trigger'] },
+    },
+    {
+      id: 'off',
+      type: 'deviceOutput',
+      cfg: { name: 'Lamp' },
+      inputs: { trigger: null },
+      props: { did: 'light1', siid: 2, piid: 1, value: false },
+    },
+  ],
+};
+async function authoring() {
+  const rules = new Map<string, z.output<typeof testGraph>>();
+  const vars = new Map<
+    string,
+    { type: string; value: number | string; userData: { name: string } }
+  >();
+  const mutations: string[] = [];
+  let locals = false;
+  let ignoreWrite = false;
+  const device = {
+    specV2Access: true,
+    specV3Access: false,
+    online: true,
+    pushAvailable: true,
+    name: 'Test',
+    model: 'sensor.test',
+    modelName: 'Test',
+    urn: 'urn:miot-spec-v2:device:test',
+    roomId: 'test',
+    roomName: 'Room',
+    icon: '',
+  };
+  const f = await fixture((method, params) => {
+    const key = z.object({ id: z.string() });
+    const target = () => key.parse(params).id;
+    switch (method) {
+      case '/api/getGraphList':
+        return [...rules.values()].map((g) => g.cfg);
+      case '/api/getGraph':
+        return rules.get(target());
+      case '/api/getDevList':
+        return { devList: { sensor1: device, light1: device } };
+      case '/api/getVarList':
+        return params.scope === 'global'
+          ? Object.fromEntries(vars)
+          : locals && params.scope === 'R123'
+            ? {
+                count: {
+                  type: 'number',
+                  value: 1,
+                  userData: { name: 'local' },
+                },
+              }
+            : {};
+      case '/api/getVarScopeList':
+        return { scopes: locals ? ['global', 'R123'] : ['global'] };
+    }
+    mutations.push(method);
+    if (ignoreWrite) return {};
+    switch (method) {
+      case '/api/setGraph':
+        rules.set(target(), testGraph.parse(params));
+        break;
+      case '/api/changeGraphConfig':
+        rules.get(target())!.cfg.enable = z.boolean().parse(params.enable);
+        break;
+      case '/api/deleteGraph':
+        rules.delete(target());
+        break;
+      case '/api/createVar':
+        vars.set(
+          target(),
+          z
+            .object({
+              type: z.string(),
+              value: z.union([z.number(), z.string()]),
+              userData: z.object({ name: z.string() }),
+            })
+            .parse(params),
+        );
+        break;
+      case '/api/setVarValue':
+        vars.get(target())!.value = z
+          .union([z.number(), z.string()])
+          .parse(params.value);
+        break;
+      case '/api/setVarConfig':
+        vars.get(target())!.userData = z
+          .object({ name: z.string() })
+          .parse(params.userData);
+        break;
+      case '/api/deleteVar':
+        if (!params.all) vars.delete(target());
+        else if (params.scope === 'R123') locals = false;
+        break;
+      default:
+        throw new Error('Unknown write');
+    }
+    return {};
+  });
+  const tool = createAutomationTool(f.agent, signal());
+  const call = async (input: unknown, session = 'main') =>
+    JSON.parse(
+      await tool.execute(input, {
+        signal: signal(),
+        agent: { session: { id: session } },
+      }),
+    );
+  const preview = async (input: unknown) =>
+    z
+      .object({
+        result: z.object({ planId: z.uuid(), missing: z.array(z.string()) }),
+      })
+      .parse(await call(input)).result;
+  const commit = (planId: string, session?: string) =>
+    call({ command: 'apply', planId }, session);
+  const apply = async (input: unknown) => commit((await preview(input)).planId);
+  return {
+    ...f,
+    preview,
+    commit,
+    apply,
+    rules,
+    vars,
+    mutations,
+    local: () => {
+      locals = true;
+    },
+    ignore: () => {
+      ignoreWrite = true;
+    },
+  };
+}
+
+test('plans are read-only, session-bound, one-use, and enforce distinct write permissions', async () => {
+  const f = await authoring();
+  const proposal = await f.preview(sensorRule);
+  expect(proposal.missing).toEqual(['agentEditRules']);
+  await expect(f.commit(proposal.planId)).rejects.toThrow('权限');
+  expect(f.mutations).toEqual([]);
+  await f.store.update({ agentEditRules: true });
+  const { planId } = await f.preview(sensorRule);
+  await expect(f.commit(planId, 'other')).rejects.toThrow();
+  const saved = await f.commit(planId);
+  expect(saved.readOnly).toBe(false);
+  expect(saved.result.readbackConfirmed).toBe(true);
+  expect((await stat(saved.result.backup)).mode & 0o777).toBe(0o600);
+  expect(f.rules.get('123')?.cfg.enable).toBe(false);
+  expect(f.mutations).toEqual(['/api/setGraph']);
+  await expect(f.commit(planId)).rejects.toThrow();
+  await expect(f.preview(sensorRule)).rejects.toThrow();
+  await expect(f.apply({ command: 'rules.enable', id: '123' })).rejects.toThrow(
+    '权限',
+  );
+  await f.store.update({ agentToggleRules: true });
+  await f.apply({ command: 'rules.enable', id: '123' });
+  expect(f.rules.get('123')?.cfg.enable).toBe(true);
+  const edit = { ...sensorRule, command: 'rules.update', name: 'New' };
+  await f.store.update({ agentToggleRules: false });
+  await expect(f.apply(edit)).rejects.toThrow('权限');
+  await f.store.update({ agentToggleRules: true });
+  const stale = await f.preview(edit);
+  f.rules.get('123')!.cfg.userData.name = 'Changed elsewhere';
+  await expect(f.commit(stale.planId)).rejects.toThrow('改变');
+  await f.apply(edit);
+  expect(f.rules.get('123')?.cfg).toMatchObject({
+    enable: true,
+    userData: { name: 'New' },
+  });
+  await f.apply({ command: 'rules.disable', id: '123' });
+  expect(f.rules.get('123')?.cfg.enable).toBe(false);
+  await expect(f.apply({ command: 'rules.delete', id: '123' })).rejects.toThrow(
+    '权限',
+  );
+  await f.store.update({ agentDeleteRules: true });
+  await f.apply({ command: 'rules.delete', id: '123' });
+  expect(f.rules.size).toBe(0);
+  expect(f.mutations).not.toContain('/api/deleteVar');
+});
+test('variable writes round-trip and cannot delete a referenced variable', async () => {
+  const f = await authoring();
+  const target = { id: 'wakes', scope: 'global' };
+  const create = {
+    ...target,
+    command: 'variables.create',
+    name: 'Count',
+    value: 0,
+  };
+  await expect(f.apply(create)).rejects.toThrow('权限');
+  await f.store.update({ agentVariables: true, agentEditRules: true });
+  await f.apply(create);
+  await f.apply({ ...target, command: 'variables.set', value: 3 });
+  await f.apply({ ...target, command: 'variables.rename', name: 'New' });
+  expect(f.vars.get('wakes')).toMatchObject({
+    value: 3,
+    userData: { name: 'New' },
+  });
+  const remove = { ...target, command: 'variables.delete' };
+  const pending = await f.preview(remove);
+  await f.agent.invalidate();
+  await expect(f.commit(pending.planId)).rejects.toThrow();
+  await f.apply(remove);
+  expect(f.vars.size).toBe(0);
+  const withVar = {
+    ...sensorRule,
+    nodes: [
+      {
+        id: 'start',
+        type: 'onLoad',
+        cfg: { name: 'Start' },
+        outputs: { output: ['count.input'] },
+      },
+      {
+        id: 'count',
+        type: 'varSetNumber',
+        cfg: { name: 'Count' },
+        inputs: { input: null },
+        props: { ...target, elements: [{ type: 'const', value: '1' }] },
+      },
+    ],
+  };
+  await expect(f.preview(withVar)).rejects.toThrow();
+  await f.apply(create);
+  await f.apply(withVar);
+  await expect(f.preview(remove)).rejects.toThrow('引用');
+});
+test('invalid graphs fail before mutation and unconfirmed writes never retry', async () => {
+  const f = await authoring();
+  await f.store.update({ agentEditRules: true });
+  for (const patch of [
+    { props: { ...sensorRule.nodes[2].props, did: 'missing' } },
+    { props: { ...sensorRule.nodes[2].props, piid: 2 } },
+    { outputs: { output: ['missing.input'] } },
+    { type: 'unknown' },
+  ]) {
+    const nodes = sensorRule.nodes.map((n, i) =>
+      i === 2 ? { ...n, ...patch } : n,
+    );
+    await expect(f.preview({ ...sensorRule, nodes })).rejects.toThrow();
+  }
+  expect(f.mutations).toEqual([]);
+  f.ignore();
+  await expect(f.apply(sensorRule)).rejects.toThrow('未确认');
+  expect(f.mutations).toEqual(['/api/setGraph']);
+});
+
+test('the delete preview accounts for dependent local variables and the private backup includes them', async () => {
+  const f = await authoring();
+  await f.store.update({ agentEditRules: true, agentDeleteRules: true });
+  await f.apply(sensorRule);
+  f.local();
+  const remove = { command: 'rules.delete', id: '123' };
+  await expect(f.apply(remove)).rejects.toThrow('权限');
+  expect(f.rules.has('123')).toBe(true);
+  await f.store.update({ agentVariables: true });
+  const saved = await f.apply(remove);
+  const backup = decodeLocalBackup(await readFile(saved.result.backup));
+  expect(backup.variables.R123.count.value).toBe(1);
+  expect(f.rules.size).toBe(0);
+  expect(f.mutations).toContain('/api/deleteVar');
+});
+
+test('expired plans, revoked grants, changed hubs and backup failures prevent mutations', async () => {
+  const f = await authoring();
+  await f.store.update({ agentEditRules: true });
+  await f.store.update({ autoLogin: true });
+  expect((await new Store(f.store.directory).settings()).agentEditRules).toBe(
+    true,
+  );
+  const expired = await f.preview(sensorRule);
+  try {
+    setSystemTime(Date.now() + 610000);
+    await expect(f.commit(expired.planId)).rejects.toThrow('失效');
+  } finally {
+    setSystemTime();
+  }
+  const revoked = await f.preview(sensorRule);
+  await f.store.update({ agentEditRules: false });
+  await expect(f.commit(revoked.planId)).rejects.toThrow('权限');
+  await f.store.update({ agentEditRules: true });
+  await writeFile(join(f.store.directory, 'automation-backups'), 'occupied');
+  await expect(f.apply(sensorRule)).rejects.toThrow();
+  expect(f.mutations).toEqual([]);
+  await f.store.update({ gatewayDid: '198' });
+  expect((await f.agent.status()).readOnly).toBe(true);
 });

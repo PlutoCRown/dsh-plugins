@@ -66,7 +66,7 @@ try {
   await writeFile(
     observer,
     `import { LlmAdapter, createUserMessage } from ${JSON.stringify(pathToFileURL(join(runtime, '@deepseek-ai/dsh-llm/lib/index.js')).href)};
-export const inject = ['llm', 'connection','agents'];
+export const inject = ['llm', 'connection','agents','jobs'];
 export function apply(ctx) {
   const claims = [], turns = [];
   class Offline extends LlmAdapter {
@@ -74,10 +74,19 @@ export function apply(ctx) {
       const context = options.messages.filter(m=>m.source?.kind==='xiaoai-voice').at(-1);
       turns.push({
         tools: (options.tools??[]).map(t=>t.name),
-        voice: JSON.stringify(context??'').includes('xiaoai-voice'),
+        origins: context?.source?.origins,
+        voice: JSON.stringify(context??'').includes('xiaoai_say'),
         skill: JSON.stringify(options.messages.filter(m=>m.source?.kind==='skill-catalog')).includes('xiaoai-voice'),
-        typed: !context,
+        typed: JSON.stringify(context??'').includes('本轮不是小爱音箱输入'),
       });
+      if(turns.length===4) {
+        const block={type:'tool-call',id:'breeze-fixture',name:'breeze_tts',arguments:JSON.stringify({text:'模拟后台任务'})};
+        yield {type:'block-start',index:0,blockType:'tool-call'};
+        yield {type:'tool-call-delta',index:0,id:block.id,name:block.name,argumentsDelta:block.arguments};
+        yield {type:'block-end',index:0,block};
+        yield {type:'finish',reason:{kind:'tool-calls'}};
+        return;
+      }
       if(turns.length===1) {
         const block={type:'tool-call',id:'say-fixture',name:'xiaoai_say',arguments:JSON.stringify({text:'模拟回答'})};
         yield {type:'block-start',index:0,blockType:'tool-call'};
@@ -102,6 +111,7 @@ export function apply(ctx) {
     return Response.json({});
   }}));
   ctx.effect(() => ctx.connection.fetch.register({path:'/api/xiaoai-verification/turns',methods:['GET'],requestBody:'buffered',async fetch(){return Response.json(turns);}}));
+  ctx.effect(() => ctx.connection.fetch.register({path:'/api/xiaoai-verification/jobs',methods:['GET'],requestBody:'buffered',async fetch(){return Response.json(ctx.jobs.list('speaker-a'));}}));
   ctx.effect(() => ctx.connection.fetch.register({path:'/api/xiaoai-verification/claims',methods:['GET'],requestBody:'buffered',async fetch(){return Response.json(claims);}}));
 }
 `,
@@ -120,7 +130,16 @@ export function apply(ctx) {
   const guard = join(sandbox, 'network-guard.mjs');
   await writeFile(
     guard,
-    `const original=globalThis.fetch;globalThis.fetch=async function(input,init){const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname))throw new Error('External network disabled in Open-XiaoAI verification');return original(input,init);};\n`,
+    `const original=globalThis.fetch;globalThis.fetch=async function(input,init){const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname))throw new Error('External network disabled in Open-XiaoAI verification');if(url.port==='7891'){
+        if(url.pathname==='/health')return Response.json({ready:true,engine:'breeze-mlx'});
+        const fs=await import('node:fs');
+        const deadline=Date.now()+10000;
+        while(!fs.existsSync(process.env.DSH_HOME+'/resolve-audio') && Date.now()<deadline && !init.signal.aborted) await new Promise(r=>setTimeout(r,25));
+        const data=Buffer.alloc(1964);
+        data.write('RIFF');data.writeUInt32LE(1956,4);data.write('WAVEfmt ',8);data.writeUInt32LE(16,16);data.writeUInt16LE(1,20);data.writeUInt16LE(1,22);data.writeUInt32LE(24000,24);data.writeUInt32LE(48000,28);data.writeUInt16LE(2,32);data.writeUInt16LE(16,34);data.write('data',36);data.writeUInt32LE(1920,40);
+        return new Response(data);
+      }
+      return original(input,init);};\n`,
   );
   const port = await freePort(),
     speakerPort = await freePort();
@@ -219,11 +238,19 @@ export function apply(ctx) {
   assert.equal(initial.enabled, false);
   assert.equal(initial.token, undefined);
   assert.equal(initial.breezeAutoStart, true);
+  await request('settings', { breezeVolume: 80 });
+  assert.equal((await request('status')).breezeVolume, 80);
+  assert.equal((await request('status')).speakerVolume, null);
   assert.equal(initial.customWake, false);
   assert.equal(initial.dialogueLights, false);
   await request('settings', { dialogueLights: true });
   assert.equal((await request('target')).dialogueLights, true);
   assert.equal(initial.continuous, false);
+  assert.equal(initial.bargeIn, false);
+  await request('settings', { bargeIn: true });
+  await request('settings', { continuous: false });
+  assert.equal((await request('target')).bargeIn, true);
+  await request('settings', { bargeIn: false });
   await request('settings', { continuous: true });
   assert.equal((await request('target')).continuous, true);
   assert.equal((await request('status')).followupState, 'off');
@@ -293,11 +320,22 @@ export function apply(ctx) {
   const connection = await request('connection', {});
   let interruptions = 0,
     spoken = 0;
+  let deviceLevel = 24;
   speaker = new WebSocket(connection.url);
-  speaker.on('message', (raw) => {
+  let frames = 0;
+  speaker.on('message', (raw, binary) => {
+    if (binary) {
+      frames++;
+      return;
+    }
     const command = JSON.parse(raw.toString()).Request;
     if (command.payload === COMMANDS.abort_native) interruptions++;
     if (command.payload === "/usr/sbin/tts_play.sh '模拟回答'") spoken++;
+    const volumeAction = z.string().safeParse(command.payload);
+    const volume =
+      volumeAction.success &&
+      /^set -- (read|set (\d+))\n/.exec(volumeAction.data);
+    if (volume && volume[2]) deviceLevel = Number(volume[2]);
     const data =
       command.command === 'get_version'
         ? 'offline-speaker'
@@ -306,13 +344,19 @@ export function apply(ctx) {
             stdout:
               command.payload === COMMANDS.refresh
                 ? 'model=mock\nrom=mock\nmic=on\n'
-                : '',
+                : volume
+                  ? String(deviceLevel)
+                  : '',
           };
     speaker!.send(
       JSON.stringify({ Response: { id: command.id, code: 0, data } }),
     );
   });
   await waitFor(async () => (await request('status')).ready, 'speaker ready');
+  assert.equal((await request('status')).speakerVolume, 24);
+  assert.equal((await request('volume', { volume: 35 })).speakerVolume, 35);
+  assert.equal((await request('status')).breezeVolume, 80);
+  assert.equal((await request('status')).speakerVolume, 35);
   const send = (id: string, text: string) =>
     speaker!.send(
       JSON.stringify({
@@ -348,6 +392,7 @@ export function apply(ctx) {
   const turnSchema = z.array(
     z.object({
       tools: z.array(z.string()),
+      origins: z.array(z.enum(['native', 'continuous', 'playback', 'other'])),
       voice: z.boolean(),
       typed: z.boolean(),
       skill: z.boolean(),
@@ -363,8 +408,11 @@ export function apply(ctx) {
     async () => (await turns()).length >= 2,
     'model received tool result',
   );
-  const [voice] = await turns();
+  const [voice, afterPlayback] = await turns();
+  assert.deepEqual(voice.origins, ['native']);
   assert.equal(voice.voice, true);
+  assert.equal(afterPlayback.voice, true);
+  assert.equal(afterPlayback.typed, false);
   assert.equal(voice.skill, true);
   for (const name of [
     'xiaoai_say',
@@ -385,8 +433,51 @@ export function apply(ctx) {
     'ordinary text after speech',
   );
   const typed = (await turns())[2];
+  assert.deepEqual(typed.origins, ['other']);
   assert.equal(typed.voice, false);
   assert.equal(typed.typed, true);
+  const background = await fetch(base + '/api/xiaoai-verification/typed', {
+    method: 'POST',
+    headers,
+    body: '{}',
+  });
+  assert.equal(background.status, 200);
+  const jobs = async () =>
+    z
+      .array(
+        z.object({ kind: z.string(), status: z.string(), owner: z.string() }),
+      )
+      .parse(
+        await (
+          await fetch(base + '/api/xiaoai-verification/jobs', { headers })
+        ).json(),
+      );
+  await waitFor(
+    async () => (await turns()).length >= 5,
+    'model proceeds before synthesis resolves',
+  );
+  assert.ok(
+    (await jobs()).some(
+      (j) =>
+        j.kind === 'breeze' &&
+        j.owner === 'speaker-a' &&
+        j.status === 'running',
+    ),
+  );
+  assert.equal(frames, 0);
+  await writeFile(join(sandbox, 'resolve-audio'), 'ok');
+  await waitFor(
+    async () =>
+      (await jobs()).some(
+        (j) => j.kind === 'breeze' && j.status === 'completed',
+      ),
+    'background playback',
+  );
+  assert.ok(frames > 0);
+  console.log(
+    'Native DSH Breeze job verified: next model step before synthesis, session owner and PCM finish.',
+  );
+
   await request('target', { sessionId: 'speaker-b' });
   send('first', 'duplicate must not run');
   send('second', 'second literal voice fixture');
@@ -407,6 +498,8 @@ export function apply(ctx) {
   assert.equal(persisted.targetSession, '');
   assert.equal(persisted.takeover, false);
   assert.equal(persisted.breezeAutoStart, false);
+  assert.equal(persisted.breezeVolume, 80);
+  assert.equal(persisted.speakerVolume, undefined);
   assert.equal(persisted.customWake, true);
   assert.equal(persisted.dialogueLights, true);
   await request('settings', { breezeAutoStart: true });

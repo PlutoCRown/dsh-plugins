@@ -49,6 +49,10 @@ export const defaultSettings = (): Settings => ({
   gatewayDid: '',
   autoLogin: false,
   agentEnabled: false,
+  agentEditRules: false,
+  agentToggleRules: false,
+  agentVariables: false,
+  agentDeleteRules: false,
 });
 const settingsSchema = z.object({
   gatewayUrl: z
@@ -69,9 +73,19 @@ const settingsSchema = z.object({
     .regex(/^\d{0,24}$/, '网关 DID 必须是数字；留空时按米家设备列表识别。'),
   autoLogin: z.boolean(),
   agentEnabled: z.boolean().default(false),
+  agentEditRules: z.boolean().default(false),
+  agentToggleRules: z.boolean().default(false),
+  agentVariables: z.boolean().default(false),
+  agentDeleteRules: z.boolean().default(false),
 });
 const settingsPatch = settingsSchema
-  .extend({ agentEnabled: z.boolean() })
+  .extend({
+    agentEnabled: z.boolean(),
+    agentEditRules: z.boolean(),
+    agentToggleRules: z.boolean(),
+    agentVariables: z.boolean(),
+    agentDeleteRules: z.boolean(),
+  })
   .partial()
   .strict();
 export function validateSettings(value: unknown): Settings {
@@ -106,10 +120,22 @@ export class Store {
   }
   update(patch: unknown): Promise<Settings> {
     return this.exclusive(async () => {
+      const current = await this.read();
       const next = validateSettings({
-        ...(await this.read()),
+        ...current,
         ...settingsPatch.parse(patch),
       });
+      // Never carry write grants to a different physical hub.
+      if (
+        current.gatewayUrl !== next.gatewayUrl ||
+        current.gatewayDid !== next.gatewayDid
+      ) {
+        next.agentEditRules =
+          next.agentToggleRules =
+          next.agentDeleteRules =
+          next.agentVariables =
+            false;
+      }
       await writePrivate(join(this.directory, 'settings.json'), next);
       return next;
     });

@@ -34,6 +34,7 @@ export interface SessionOptions {
   rpcTimeoutMs?: number;
   idleMs?: number;
   socketBaseDir?: string;
+  consumeWrite?: (method: string, leaseId: string) => boolean;
 }
 /** Embed the upstream session service in DSH; no CLI, child process or global session file. */
 export async function startReadSession(
@@ -99,8 +100,12 @@ export async function startReadSession(
         createIpcServer({
           ...config,
           handler: (request, context) => {
-            if (!READ_METHODS.has(request.method) || request.kind === 'write')
-              throw new ConfigError('DSH 网关接入仅允许只读查询。');
+            const allowed =
+              request.kind === 'write'
+                ? context.leaseId &&
+                  options.consumeWrite?.(request.method, context.leaseId)
+                : READ_METHODS.has(request.method);
+            if (!allowed) throw new ConfigError('此网关请求未获得授权。');
             return config.handler(request, context);
           },
         }),

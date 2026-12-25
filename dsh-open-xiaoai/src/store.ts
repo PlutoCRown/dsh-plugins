@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { isIP } from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { volumeSchema } from './public.js';
 import type { Profile, Receipt, Settings } from './types.js';
 
 export const stateDirectory = (profile?: Profile): string =>
@@ -46,13 +47,16 @@ export async function writePrivate(
     await rm(temporary, { force: true });
   }
 }
+const defaultBreezeVolume = 50;
 export const defaults = (): Settings => ({
   enabled: false,
   takeover: false,
   customWake: false,
   continuous: false,
+  bargeIn: false,
   dialogueLights: false,
   breezeAutoStart: true,
+  breezeVolume: defaultBreezeVolume,
   bindHost: '0.0.0.0',
   port: 4399,
   advertiseHost: '',
@@ -68,8 +72,10 @@ const settingsFields = z.object({
   takeover: z.boolean(),
   customWake: z.boolean(),
   continuous: z.boolean(),
+  bargeIn: z.boolean(),
   dialogueLights: z.boolean(),
   breezeAutoStart: z.boolean(),
+  breezeVolume: volumeSchema,
   bindHost: z
     .string()
     .refine((value) => Boolean(isIP(value)), '监听地址必须是 IP 地址。'),
@@ -97,8 +103,10 @@ const settingsFields = z.object({
 // object, which would silently undo a disabled switch on an unrelated update.
 const storedFields = settingsFields.extend({
   breezeAutoStart: z.boolean().default(true),
+  breezeVolume: volumeSchema.default(defaultBreezeVolume),
   customWake: z.boolean().default(false),
   continuous: z.boolean().default(false),
+  bargeIn: z.boolean().default(false),
   dialogueLights: z.boolean().default(false),
 });
 const settingsSchema = storedFields

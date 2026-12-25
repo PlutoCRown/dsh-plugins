@@ -2,7 +2,7 @@
   "name": "@plutocrown/dsh-xiaomi-gateway",
   "version": "0.3.0",
   "type": "module",
-  "description": "小米网关官方编辑器、独立米家授权与 Agent 只读规则查询。",
+  "description": "小米网关官方编辑器、独立米家授权与 Agent 自动化编排。",
   "publishConfig": {
     "access": "public"
   },
@@ -80,6 +80,8 @@
       "types",
       "agent",
       "agent-session",
+      "automation",
+      "graph",
       "tools"
     ]
   },

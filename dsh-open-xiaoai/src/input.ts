@@ -4,6 +4,8 @@ import type {
   InputStatus,
   Recognition,
   Settings,
+  VoiceOrigin,
+  LocalVoiceOrigin,
 } from './types.js';
 import type { Store } from './store.js';
 
@@ -23,12 +25,16 @@ export class InputService {
     private store: Store,
     private settings: () => Settings,
     private createMessage: (input: unknown) => unknown,
-    private onDelivery?: (agent: Agent, message: unknown) => void,
+    private onDelivery?: (
+      agent: Agent,
+      message: unknown,
+      origin: VoiceOrigin,
+    ) => void,
   ) {}
   async accept(
     event: Recognition,
     connection: { signal: AbortSignal; interrupt(): Promise<void> },
-    continuation?: Agent,
+    continuation?: { agent: Agent; origin: LocalVoiceOrigin },
   ): Promise<void> {
     const selected = this.settings();
     const epoch = this.admissionEpoch;
@@ -65,15 +71,15 @@ export class InputService {
       )
         throw new Error('目标会话不可访问，请重新选择主会话。');
       const canContinue = () =>
-        continuation === found.agent &&
-        this.settings().continuous &&
+        continuation !== undefined &&
+        continuation.agent === found.agent &&
+        (continuation.origin === 'playback'
+          ? this.settings().bargeIn
+          : this.settings().continuous) &&
         this.settings().targetSession === selected.targetSession;
-      if (
-        (continuation && !canContinue()) ||
-        (found.agent.status === 'running' && !canContinue())
-      ) {
+      if (continuation && !canContinue()) {
         await this.store.finish(event.id, 'skipped');
-        this.status.lastResult = '主会话正在处理其他请求，本条未接管';
+        this.status.lastResult = '语音窗口已失效，本条未接管';
         return;
       }
       const admitted = () => {
@@ -99,17 +105,14 @@ export class InputService {
       await connection.interrupt();
       admitted();
       if (continuation && !canContinue()) throw new Error('连续对话已停止。');
-      const steer = found.agent.status === 'running';
-      if (steer && !(canContinue() && found.agent.steer))
-        throw new Error('主会话已开始处理其他请求，本条未注入。');
-      this.onDelivery?.(found.agent, message);
-      if (steer) found.agent.steer?.(message);
-      else found.agent.followup(message);
+      // Native steer wakes an idle agent and joins the next step of a running one.
+      this.onDelivery?.(found.agent, message, continuation?.origin ?? 'native');
+      found.agent.steer(message);
       await this.store.finish(event.id, 'delivered');
       this.status.delivered++;
       this.status.lastResult = '已送入 DSH 主会话';
     } catch {
-      // Never replay an uncertain followup after a crash, cancellation or storage failure.
+      // Never replay an uncertain steer after a crash, cancellation or storage failure.
       await this.store.finish(event.id, 'failed').catch(() => {});
       this.status.lastResult =
         '本条未确认送达：会话不可访问、接管关闭或音箱连接中断';

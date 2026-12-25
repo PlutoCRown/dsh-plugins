@@ -508,6 +508,7 @@ button.pcm-session-target > svg {
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
 }
+.pcm-field select,
 .pcm-filters select {
   min-width: 0;
   border: 1px solid var(--line);
@@ -519,6 +520,7 @@ button.pcm-session-target > svg {
   font-size: 13px;
   text-overflow: ellipsis;
 }
+.pcm-field select:focus-visible,
 .pcm-filters select:focus-visible {
   outline: 2px solid var(--accent);
 }
@@ -563,4 +565,51 @@ button.pcm-session-target > svg {
   .pcm-filters select:first-child {
     grid-column: 1 / -1;
   }
+}
+.pcm .pcm-mapping {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.pcm .pcm-mapping::after {
+  transform: rotate(-45deg);
+  grid-area: 1 / 3;
+  margin-top: 0;
+}
+.pcm-mapping .pcm-summary {
+  grid-area: 1 / 2;
+}
+.pcm-mapping small {
+  display: block;
+  margin-top: 4px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.pcm-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  min-width: 0;
+  padding: var(--inset);
+}
+.pcm-editor .pcm-option {
+  padding: 0;
+}
+.pcm-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pcm-tokens button {
+  color: var(--accent);
+  padding: 3px 7px;
+  min-height: 28px;
+  font-size: 12px;
+}
+.pcm-example {
+  white-space: pre-wrap;
+  background: var(--subtle);
+  border-radius: 9px;
+  padding: 10px 12px;
 }

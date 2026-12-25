@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { EventMappingsPanel } from './event-mappings-panel.js';
 import { DevicesPanel, HistoryPanel } from './records-panel.js';
 import House from './icons/settings.svg?react';
 import Refresh from './icons/refresh.svg?react';
@@ -16,6 +17,7 @@ import type { ServerStatus } from './server-types.js';
 
 type PublicSettings = Omit<Settings, 'pushToken'> & {
   webhookUrl: string | null;
+  gatewayStatus?: Record<string, { state: string; checkedAt: number }>;
 };
 type Step = 'server' | 'account';
 interface Props {
@@ -114,9 +116,9 @@ export function SettingsPanel({
   selectionRevision,
   publish,
 }: Props) {
-  const [page, setPage] = React.useState<'setup' | 'devices' | 'history'>(
-    'setup',
-  );
+  const [page, setPage] = React.useState<
+    'setup' | 'devices' | 'history' | 'events'
+  >('setup');
   const pushId = React.useId();
   const [settings, setSettings] = React.useState<PublicSettings | null>(null);
   const [server, setServer] = React.useState<ServerStatus | null>(null);
@@ -140,19 +142,22 @@ export function SettingsPanel({
   const controller = React.useRef<AbortController | null>(null);
   const polling = React.useRef<AbortController | null>(null);
 
-  const run = async (action: (signal: AbortSignal) => Promise<void>) => {
+  const run = async (
+    action: (signal: AbortSignal) => Promise<void>,
+    report: (message: string) => void = setError,
+  ) => {
     if (controller.current) return;
     polling.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
     setBusy(true);
-    setError('');
+    report('');
     setNotice('');
     try {
       await action(abort.signal);
     } catch (e) {
       if (!abort.signal.aborted)
-        setError(e instanceof Error ? e.message : String(e));
+        report(e instanceof Error ? e.message : String(e));
     } finally {
       if (controller.current === abort) {
         controller.current = null;
@@ -166,7 +171,9 @@ export function SettingsPanel({
   };
   const readSettings = async (
     signal: AbortSignal,
-    patch?: Partial<Pick<Settings, 'home' | 'pushEnabled' | 'readOnly'>>,
+    patch?: Partial<
+      Pick<Settings, 'home' | 'pushEnabled' | 'readOnly' | 'eventMappings'>
+    >,
   ) => {
     const observed = selectionRevision();
     const next = await request<PublicSettings>('settings', patch, signal);
@@ -367,7 +374,7 @@ export function SettingsPanel({
     <div className="pcm">
       {header}
       <div className="pcm-modes pcm-pages" role="group" aria-label={t('title')}>
-        {(['setup', 'devices', 'history'] as const).map((item) => (
+        {(['setup', 'devices', 'history', 'events'] as const).map((item) => (
           <button
             type="button"
             key={item}
@@ -378,7 +385,7 @@ export function SettingsPanel({
           </button>
         ))}
       </div>
-      {page !== 'setup' &&
+      {(page === 'devices' || page === 'history') &&
         (!connected ? (
           <p role="status">{t('firstConnect')}</p>
         ) : page === 'devices' ? (
@@ -386,6 +393,20 @@ export function SettingsPanel({
         ) : (
           <HistoryPanel key={settings.home} t={t} request={request} />
         ))}
+      <div hidden={page !== 'events'}>
+        <EventMappingsPanel
+          t={t}
+          mappings={settings.eventMappings}
+          gatewayStatus={settings.gatewayStatus}
+          busy={busy}
+          save={(eventMappings, done, report) =>
+            void run(async (signal) => {
+              await readSettings(signal, { eventMappings });
+              if (!signal.aborted) done();
+            }, report)
+          }
+        />
+      </div>
       <div hidden={page !== 'setup'}>
         <section
           className="pcm-overview"
@@ -609,6 +630,9 @@ export function SettingsPanel({
               {pushOpen && (
                 <div className="pcm-content">
                   <p>{t('targetHint')}</p>
+                  <button type="button" onClick={() => setPage('events')}>
+                    {t('events')}
+                  </button>
                   {currentTarget && (
                     <button
                       type="button"

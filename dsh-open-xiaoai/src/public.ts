@@ -1,10 +1,13 @@
 import { z } from 'zod';
+export const volumeSchema = z.int().min(0).max(100);
 export const selectionSchema = z.object({
   targetSession: z.string(),
   customWake: z.boolean(),
   continuous: z.boolean(),
+  bargeIn: z.boolean(),
   dialogueLights: z.boolean(),
   breezeAutoStart: z.boolean(),
+  breezeVolume: volumeSchema,
   takeover: z.boolean(),
 });
 export const takeoverSchema = z.strictObject({
@@ -34,8 +37,16 @@ export const transportSchema = z.object({
 });
 export const statusSchema = transportSchema.extend({
   ...selectionSchema.shape,
+  speakerVolume: volumeSchema.nullable(),
   breezeState: z.enum(['idle', 'starting', 'running']),
-  followupState: z.enum(['off', 'listening', 'playing', 'waiting', 'error']),
+  followupState: z.enum([
+    'off',
+    'listening',
+    'playing',
+    'duplex',
+    'waiting',
+    'error',
+  ]),
   lightsError: z.boolean(),
   busy: z.boolean(),
   lastText: z.string(),

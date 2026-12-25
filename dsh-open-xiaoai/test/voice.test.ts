@@ -3,7 +3,8 @@ import { mkdtemp, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { Speech, VoiceSource } from '../src/tools.js';
+import type { Jobs } from '../src/types.js';
+import { Speech } from '../src/tools.js';
 import { defaults } from '../src/store.js';
 import { clipId, synthesize, pcm } from '../src/voice.js';
 
@@ -39,17 +40,28 @@ async function fixture() {
   const played: Buffer[] = [],
     spoken: string[] = [],
     generated: string[] = [];
+  const levels: (number | undefined)[] = [];
   const speaker = {
     speakerSignal: new AbortController().signal,
-    async play(data: Buffer) {
+    async play(data: Buffer, _signal: AbortSignal, level: number) {
+      levels.push(level);
       played.push(data);
     },
-    async say(text: string) {
+    async say(text: string, _signal: AbortSignal, level?: number) {
+      levels.push(level);
       spoken.push(text);
     },
   };
-  const service = (generate: typeof synthesize) =>
-    new Speech(root, () => settings, speaker, generate);
+  const service = (generate: typeof synthesize, jobs?: Jobs) =>
+    new Speech(
+      root,
+      () => settings,
+      speaker,
+      generate,
+      undefined,
+      undefined,
+      jobs,
+    );
   const speech = service(async (text) => {
     generated.push(text);
     return wav();
@@ -59,12 +71,22 @@ async function fixture() {
     if (!tool) throw new Error(name);
     return tool
       .execute(args, {
-        agent: { session: { id }, followup() {} },
+        agent: { session: { id }, steer() {} },
         signal: new AbortController().signal,
       })
       .then((value): unknown => JSON.parse(value));
   };
-  return { root, settings, played, spoken, generated, service, speech, run };
+  return {
+    root,
+    settings,
+    levels,
+    played,
+    spoken,
+    generated,
+    service,
+    speech,
+    run,
+  };
 }
 
 test('save once, restart, query and play without Breeze, isolate and delete both artifacts', async () => {
@@ -173,29 +195,60 @@ test('Breeze request contract, invalid audio and service failure stay silent', a
   expect(f.played).toEqual([pcm(wav())]);
 });
 
-test('VoiceSource injects a brief voice hint only for voice turns and stays silent for typed turns', () => {
-  const turns: boolean[] = [];
-  const source = new VoiceSource((_, voice) => turns.push(voice));
-  const settings = {
-    ...defaults(),
-    enabled: true,
-    takeover: true,
-    targetSession: 'first',
+test('only Breeze and saved clips use the fixed level, each override lasts one call', async () => {
+  const f = await fixture();
+  f.settings.breezeVolume = 80;
+  const text = '早呀。';
+  const { id } = z
+    .object({ id: clipId })
+    .parse(await f.run(f.speech, 'voice_library', { action: 'save', text }));
+  for (const [tool, args, normal] of [
+    ['xiaoai_say', { text }, undefined],
+    ['breeze_tts', { text }, 80],
+    ['voice_play', { id }, 80],
+  ] as const) {
+    for (const volume of [-1, 101, 2.5, '100', null])
+      await expect(
+        f.run(f.speech, tool, { ...args, volume }),
+      ).rejects.toThrow();
+    await f.run(f.speech, tool, { ...args, volume: 100 });
+    await f.run(f.speech, tool, { ...args, volume: 0 });
+    await f.run(f.speech, tool, args);
+    expect(f.levels.splice(0)).toEqual([100, 0, normal]);
+  }
+  expect(f.settings.breezeVolume).toBe(80);
+});
+
+test('native Breeze job detaches at admission, reports errors, and releases the speaker on cancellation', async () => {
+  const f = await fixture();
+  type Spec = Parameters<Jobs['start']>[0];
+  const jobs: ReturnType<Spec['run']>[] = [];
+  const host: Jobs = {
+    start(spec) {
+      expect(spec.owner).toBe('first');
+      jobs.push(spec.run({ updateProgress() {} }));
+      return 'breeze-host';
+    },
   };
-  const agent = { session: { id: 'first' }, followup() {} };
-  expect(
-    source.hint(agent, [{ id: 'typed-1', source: { kind: 'user' } }], settings),
-  ).toBeUndefined();
-  source.mark(agent, { id: 'voice-1' });
-  const hint = source.hint(
-    agent,
-    [{ id: 'voice-1', source: { kind: 'user' } }],
-    settings,
-  );
-  expect(hint).toContain('优先使用语音输出');
-  expect(hint).toContain('xiaoai-voice');
-  expect(
-    source.hint(agent, [{ id: 'voice-1', source: { kind: 'user' } }], settings),
-  ).toBeUndefined();
-  expect(turns).toEqual([false, true, false]);
+  for (const end of ['completed', 'failed', 'killed', 'reset'] as const) {
+    const pending = Promise.withResolvers<Buffer>();
+    const svc = f.service(() => pending.promise, host);
+    expect(await f.run(svc, 'breeze_tts', { text: 'hello' })).toEqual({
+      status: 'accepted',
+      jobId: 'breeze-host',
+    });
+    const job = jobs.pop()!;
+    await expect(
+      f.run(svc, 'breeze_tts', { text: 'duplicate' }),
+    ).rejects.toThrow();
+    if (end === 'killed') job.cancel();
+    if (end === 'reset') svc.reset();
+    if (end === 'failed') pending.reject(new Error('synthesis failed'));
+    else pending.resolve(wav());
+    const outcome = await job.done;
+    expect(outcome.status).toBe(end === 'reset' ? 'killed' : end);
+    if (end === 'failed') expect(outcome.detail).toBe('synthesis failed');
+    await f.run(svc, 'xiaoai_say', { text: 'ok' });
+  }
+  expect(f.played).toHaveLength(1);
 });

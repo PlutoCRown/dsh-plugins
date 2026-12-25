@@ -12,7 +12,7 @@ function fixture(send?: (effect: Effect) => Promise<void>, renew?: number) {
     dialogueLights: true,
     continuous: true,
   };
-  const agent = { session: { id: 'main' }, followup() {} };
+  const agent = { session: { id: 'main' }, steer() {} };
   const effects: Effect[] = [];
   const lights = new DialogueLights(
     () => settings,

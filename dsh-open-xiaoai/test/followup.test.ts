@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { LocalVoiceOrigin } from '../src/types.js';
 import { FollowUp } from '../src/followup.js';
 import { defaults } from '../src/store.js';
 
@@ -11,14 +12,16 @@ function fixture() {
     takeover: true,
     targetSession: 'a',
   };
-  const agent = { session: { id: 'a' }, followup() {} };
+  const agent = { session: { id: 'a' }, steer() {} };
   const peer = new AbortController();
   const audio: Buffer[] = [];
   const turns: string[] = [];
+  const origins: LocalVoiceOrigin[] = [];
   const captures: AbortSignal[] = [];
   let closed = 0;
+  let activity = () => {};
   let frame: (data: Buffer) => void = () => {};
-  let result: (text: string) => void = () => {};
+  let result: (text: string, origin?: LocalVoiceOrigin) => void = () => {};
   const service = new FollowUp(
     {
       speakerSignal: peer.signal,
@@ -29,10 +32,12 @@ function fixture() {
     },
     '',
     () => settings,
-    async (_, text) => {
+    async (_, text, _signal, origin) => {
+      origins.push(origin);
       turns.push(text);
     },
-    (_home, accept, _fail, done) => {
+    (_home, accept, _fail, done, active) => {
+      activity = active;
       result = accept;
       return {
         send(data) {
@@ -55,10 +60,13 @@ function fixture() {
     peer,
     audio,
     turns,
+    origins,
     captures,
     closed: () => closed,
     frame: () => frame(Buffer.alloc(4)),
-    result: () => result('fixture'),
+    result: (text = 'fixture', origin?: LocalVoiceOrigin) =>
+      result(text, origin),
+    activity: () => activity(),
   };
 }
 test('only a selected speaker turn can hold capture, and a follow-up renews the grace period', async () => {
@@ -79,6 +87,7 @@ test('only a selected speaker turn can hold capture, and a follow-up renews the 
   f.service.turn(f.agent, true);
   await delay(60);
   expect(f.turns).toEqual(['fixture']);
+  expect(f.origins).toEqual(['continuous']);
   expect(f.captures).toHaveLength(1);
   expect(f.captures[0]?.aborted).toBe(false);
   f.service.idle(f.agent);
@@ -119,4 +128,71 @@ test('typed input, disconnection and manual stop discard stale transcripts and c
     expect(f.turns).toEqual([]);
     expect(f.audio).toEqual([]);
   }
+});
+
+test('playback-only capture feeds reference frames, ignores its own words and immediately releases the mic', async () => {
+  const f = fixture();
+  f.settings.continuous = false;
+  f.settings.bargeIn = true;
+  let dips = 0;
+  f.service.onActivity = () => dips++;
+  f.service.playback(true, f.agent, '一只小猫在窗边');
+  f.frame();
+  f.service.reference(Buffer.alloc(1920));
+  f.frame();
+  f.activity();
+  f.result('小猫在窗边。');
+  f.result('等等');
+  f.service.idle(f.agent);
+  await delay(65);
+  expect(f.audio.map((x) => x.length)).toEqual([0, 1920, 4]);
+  expect(f.turns).toEqual(['等等']);
+  expect(f.origins).toEqual(['playback']);
+  expect(dips).toBe(1);
+  expect(f.captures[0].aborted).toBe(false);
+  f.service.playback(false);
+  f.frame();
+  f.result('late');
+  f.activity();
+  expect(f.captures[0].aborted).toBe(true);
+  expect(f.turns).toEqual(['等等']);
+  expect(f.origins).toEqual(['playback']);
+  expect(dips).toBe(1);
+});
+test('async completion of a voice turn defers the grace timer until playback ends', async () => {
+  const f = fixture();
+  f.settings.bargeIn = true;
+  f.service.turn(f.agent, true);
+  f.service.synthesis(true);
+  f.service.idle(f.agent);
+  await delay(65);
+  f.service.playback(true, f.agent, 'hello');
+  f.service.reference(Buffer.alloc(1920));
+  expect(f.captures[0].aborted).toBe(false);
+  f.service.playback(false);
+  f.service.synthesis(false);
+  await delay(65);
+  expect(f.captures[0].aborted).toBe(true);
+});
+test('disabled playback mic and native TTS never initiate proactive capture', () => {
+  const f = fixture();
+  f.service.playback(true, f.agent, 'hello');
+  f.service.playback(false);
+  f.settings.bargeIn = true;
+  f.service.playback(true);
+  expect(f.captures).toHaveLength(0);
+});
+
+test('a delayed transcript retains the capture mode across a playback boundary', () => {
+  const f = fixture();
+  f.settings.bargeIn = true;
+  f.service.turn(f.agent, true);
+  f.service.playback(true, f.agent, '一个故事');
+  f.service.reference(Buffer.alloc(1920));
+  f.result('继续', 'continuous');
+  f.service.playback(false);
+  f.result('停一下', 'playback');
+  f.result('接着讲', 'continuous');
+  expect(f.origins).toEqual(['continuous', 'playback', 'continuous']);
+  f.service.stop();
 });

@@ -131,3 +131,18 @@ test('failed startup is recoverable and disposal during startup cancels queued s
   expect((await pending).every((r) => r.status === 'rejected')).toBe(true);
   expect(f.manager.state).toBe('idle');
 });
+
+test('legacy profiles accept a fixed volume, preserve zero and reject invalid patches', async () => {
+  const { home } = await fixture();
+  const { breezeVolume, ...old } = defaults();
+  await writeFile(join(home, 'settings.json'), JSON.stringify(old));
+  const store = new Store(home);
+  expect((await store.settings()).breezeVolume).toBe(breezeVolume);
+  for (const level of [0, 80]) {
+    await store.update({ breezeVolume: level });
+    await store.update({ continuous: true });
+    for (const invalid of [-1, 101, 4.2, '90'])
+      await expect(store.update({ breezeVolume: invalid })).rejects.toThrow();
+    expect((await new Store(home).settings()).breezeVolume).toBe(level);
+  }
+});

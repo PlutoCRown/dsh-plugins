@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { rejects } from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -274,15 +275,18 @@ test('PCM streams over the same socket and stops on cancel', async () => {
   await f.speaker();
   const controller = new AbortController();
   const bytes = Buffer.alloc(2704, 7);
-  await f.transport.play(bytes, controller.signal);
+  await f.transport.play(bytes, controller.signal, 80);
   expect(Buffer.concat(f.frames)).toEqual(bytes);
-  expect(f.calls.slice(-2)).toEqual(['start_play', 'stop_play']);
+  expect(f.calls.filter((call) => call.endsWith('_play'))).toEqual([
+    'start_play',
+    'stop_play',
+  ]);
   f.frames.length = 0;
-  const playing = f.transport.play(Buffer.alloc(48000), controller.signal);
+  const playing = f.transport.play(Buffer.alloc(48000), controller.signal, 80);
   await until(() => f.frames.length > 0);
   controller.abort();
   await expect(playing).rejects.toThrow();
-  expect(f.calls.at(-1)).toBe('stop_play');
+  expect(f.calls.filter((call) => call === 'stop_play')).toHaveLength(2);
   expect(Buffer.concat(f.frames).length).toBeLessThan(48000);
 });
 
@@ -329,4 +333,95 @@ test('missing wake pack never disables voice input and can be retried', async ()
   wake.installed = true;
   await transport.updateWake(policy);
   expect(transport.status.wakeState).toBe('active');
+});
+
+// Run the actual RPC scripts against a file-backed mixer. No device or model.
+async function mixerFixture() {
+  const dir = await mkdtemp(join(tmpdir(), 'lx06-mixer-'));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  const put = (value: string) => writeFile(join(dir, 'level'), value);
+  const level = () => readFileSync(join(dir, 'level'), 'utf8').trim();
+  await put('24');
+  await writeFile(join(dir, 'tts_play.sh'), 'miplayer -f "$1"\n');
+  await writeFile(
+    join(dir, 'miplayer'),
+    '#!/bin/sh\ncat "$HOME/level" >"$HOME/heard"\nexit 1\n',
+    { mode: 0o700 },
+  );
+  const run = (command: string) => {
+    const mocks = `
+flock() { :; }
+sleep() { /bin/sleep 0.08; }
+mphelper() {
+  case "$1" in
+    volume_get) cat "$HOME/level" ;;
+    volume_set) [ "$3" = 0 ] && echo "$2" >"$HOME/level" ;;
+    *) exit 2 ;;
+  esac
+}
+`;
+    const result = spawnSync(
+      '/bin/sh',
+      [
+        '-c',
+        mocks +
+          command
+            .replace('/tmp/dsh-voice-volume', '"$HOME/state"')
+            .replace('/usr/sbin/tts_play.sh', './tts_play.sh'),
+      ],
+      {
+        cwd: dir,
+        env: { PATH: dir + ':/usr/bin:/bin', HOME: dir },
+        encoding: 'utf8',
+      },
+    );
+    return { exit_code: result.status ?? -1, stdout: result.stdout };
+  };
+  const f = await fixture(run);
+  const socket = await f.speaker();
+  return { ...f, dir, socket, level, put };
+}
+
+test('fixed playback restores the actual level and keeps panel and hardware changes', async () => {
+  const f = await mixerFixture();
+  const { transport } = f;
+  const signal = new AbortController().signal;
+  await transport.play(Buffer.alloc(1920), signal, 80);
+  expect(f.level()).toBe('24');
+  expect(await transport.setVolume(0)).toBe(0);
+  const controller = new AbortController();
+  const clip = transport.play(Buffer.alloc(48000), controller.signal, 80);
+  await until(() => f.level() === '80');
+  expect(await transport.readVolume()).toBe(0);
+  expect(await transport.setVolume(31)).toBe(31);
+  expect(f.level()).toBe('80');
+  controller.abort();
+  await rejects(clip);
+  expect(f.level()).toBe('31');
+  const next = transport.play(Buffer.alloc(9600), signal, 96);
+  await until(() => f.level() === '96');
+  await f.put('18');
+  await next;
+  expect(f.level()).toBe('18');
+  await rejects(transport.say('call', signal, 95));
+  expect(readFileSync(join(f.dir, 'heard'), 'utf8').trim()).toBe('95');
+  expect(f.level()).toBe('18');
+});
+
+test('unreadable volume prevents playback and a lost connection restores volume on the speaker', async () => {
+  const f = await mixerFixture();
+  const play = () =>
+    f.transport.play(Buffer.alloc(24000), new AbortController().signal, 90);
+  await f.put('unknown');
+  expect(await f.transport.readVolume()).toBeNull();
+  await rejects(play());
+  expect(f.frames).toEqual([]);
+  expect(f.level()).toBe('unknown');
+  await f.put('16');
+  const clip = play();
+  await until(() => f.frames.length > 0);
+  expect(f.level()).toBe('90');
+  f.socket.terminate();
+  await rejects(clip);
+  await until(() => f.level() === '16');
 });

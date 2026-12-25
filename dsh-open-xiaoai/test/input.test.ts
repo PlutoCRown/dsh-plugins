@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { Store, defaults } from '../src/store.js';
+import { VoiceSource } from '../src/tools.js';
 import { InputService } from '../src/input.js';
 import { recognition } from '../src/protocol.js';
 import type { Agent, HostContext, Settings } from '../src/types.js';
@@ -38,7 +39,7 @@ async function fixture() {
       {
         session: { id },
         status: 'idle',
-        followup(message) {
+        steer(message) {
           messages.push({ session: id, message });
         },
       },
@@ -157,10 +158,9 @@ test('new recognition follows the selected session, keeps a captured destination
   ).not.toContain('literal user request');
 });
 
-test('target failure, busy sessions, interruption failure and disconnect never inject or fall back; retries remain claimed', async () => {
+test('target failure, interruption failure and disconnect never inject or fall back; retries remain claimed', async () => {
   for (const failure of [
     'missing',
-    'busy',
     'interrupt',
     'disconnect',
     'disabled-during-handoff',
@@ -169,7 +169,6 @@ test('target failure, busy sessions, interruption failure and disconnect never i
   ] as const) {
     const f = await fixture();
     if (failure === 'missing') f.agents.delete('session-a');
-    if (failure === 'busy') f.agents.get('session-a')!.status = 'running';
     if (failure === 'disposed') f.input.dispose();
     await f.input.accept(event(failure), {
       ...f.connection,
@@ -190,7 +189,7 @@ test('target failure, busy sessions, interruption failure and disconnect never i
       f.agents.set('session-a', {
         session: { id: 'session-a' },
         status: 'idle',
-        followup(message) {
+        steer(message) {
           f.messages.push({ session: 'session-a', message });
         },
       });
@@ -221,7 +220,7 @@ test('concurrent and uncertain deliveries do not replay physical user requests',
     (await f.store.receipts()).find((row) => row.id === hash('busy-event'))
       ?.status,
   ).toBe('skipped');
-  f.agents.get('session-a')!.followup = (message) => {
+  f.agents.get('session-a')!.steer = (message) => {
     f.messages.push({ session: 'session-a', message });
     throw new Error('Uncertain native enqueue');
   };
@@ -249,6 +248,15 @@ test('settings persist per profile, reject implicit takeover/secret changes, and
   expect(f.interruptions()).toBe(0);
 });
 
+test('native speech steers the selected agent at idle and during unrelated work', async () => {
+  const f = await fixture();
+  for (const state of ['idle', 'running']) {
+    f.agents.get('session-a')!.status = state;
+    await f.input.accept(event(state), f.connection);
+  }
+  expect(f.messages.map((m) => m.session)).toEqual(['session-a', 'session-a']);
+});
+
 test('a follow-up steers only its own active voice turn and never a different busy agent', async () => {
   const f = await fixture();
   const agent = f.agents.get('session-a')!;
@@ -256,12 +264,66 @@ test('a follow-up steers only its own active voice turn and never a different bu
   const steered: unknown[] = [];
   agent.steer = (message) => steered.push(message);
   f.settings.continuous = true;
-  await f.input.accept(event('follow'), f.connection, agent);
-  await f.input.accept(event('follow'), f.connection, agent);
-  await f.input.accept(event('other'), f.connection, f.agents.get('session-b'));
+  await f.input.accept(event('follow'), f.connection, {
+    agent,
+    origin: 'continuous',
+  });
+  await f.input.accept(event('follow'), f.connection, {
+    agent,
+    origin: 'continuous',
+  });
+  await f.input.accept(event('other'), f.connection, {
+    agent: f.agents.get('session-b')!,
+    origin: 'continuous',
+  });
   f.settings.continuous = false;
-  await f.input.accept(event('closed'), f.connection, agent);
+  f.settings.bargeIn = true;
+  await f.input.accept(event('closed'), f.connection, {
+    agent,
+    origin: 'continuous',
+  });
   expect(steered).toHaveLength(1);
   expect(f.messages).toHaveLength(0);
   expect(f.input.status.delivered).toBe(1);
+});
+
+test('each steer retains its own origin, scoped to its agent and claimed once even in mixed batches', async () => {
+  const f = await fixture();
+  const agent = f.agents.get('session-a')!;
+  f.settings.continuous = f.settings.bargeIn = true;
+  const source = new VoiceSource();
+  const input = new InputService(
+    f.ctx,
+    f.store,
+    () => f.settings,
+    (message) => Object.assign({ id: crypto.randomUUID() }, message),
+    (owner, message, origin) => source.mark(owner, message, origin),
+  );
+  await input.accept(event('a'), f.connection);
+  await input.accept(event('b'), f.connection, { agent, origin: 'continuous' });
+  await input.accept(event('c'), f.connection, { agent, origin: 'playback' });
+  const batch = f.messages.map(({ message }) => message);
+  batch.splice(1, 0, {
+    id: 'forged',
+    source: { kind: 'user', rpcId: batch[0].source.rpcId },
+  });
+  expect(source.hint({ ...agent }, batch, f.settings)?.origins).toEqual([
+    'other',
+    'other',
+    'other',
+    'other',
+  ]);
+  expect(source.hint(agent, batch, f.settings)?.origins).toEqual([
+    'native',
+    'other',
+    'continuous',
+    'playback',
+  ]);
+  expect(source.hint(agent, batch, f.settings)?.origins).toEqual([
+    'other',
+    'other',
+    'other',
+    'other',
+  ]);
+  expect(source.hint(agent, [], f.settings)).toBeUndefined();
 });

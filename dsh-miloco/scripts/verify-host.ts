@@ -6,6 +6,7 @@ import {
   symlink,
   writeFile,
   readFile,
+  readdir,
   rm,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -137,7 +138,7 @@ try {
   const inspector = join(profile, 'capabilities.mjs');
   await writeFile(
     inspector,
-    `export const inject = ['connection', 'sessionController', 'tools', 'systemPrompt'];
+    `export const inject = ['connection', 'sessionController', 'tools', 'systemPrompt', 'skills'];
 export function apply(ctx) {
   ctx.effect(() => ctx.connection.fetch.register({ path: '/api/miloco-verification/capabilities', methods: ['GET'], requestBody: 'buffered', async fetch(request) {
     const { agent, error } = await ctx.sessionController.resolveAgent(new URL(request.url).searchParams.get('sessionId'));
@@ -152,7 +153,9 @@ export function apply(ctx) {
       for (const name of ['miloco_cli','mihome_automation','skill'])
         if (sdk.includes(name+'(') || sdk.includes(name+':')) tools.push(name);
     }
-    return Response.json({ tools });
+    const history = await ctx.skills.get('miloco-event-history', { agent });
+    return Response.json({ tools, historySkill:history?.content, status: agent.status, queued: agent.inbox.nextTurn.length,
+      context: agent.inbox.nextStep.map(m => ({ kind: m.source.kind, authority: m.source.authority, text: m.content[0]?.text })) });
   } }));
 }`,
   );
@@ -389,7 +392,11 @@ export function apply(ctx) {
       request: { sessionId, cwd: sandbox, agentPreset: preset },
     });
     const catalog = await rpc('skills/list', { request: { sessionId } });
-    for (const name of ['miloco-devices', 'mihome-automation']) {
+    for (const name of [
+      'miloco-devices',
+      'mihome-automation',
+      'miloco-event-history',
+    ]) {
       assert.ok(
         catalog.skills.some((skill: { name: string }) => skill.name === name),
         `${preset} must inherit ${name}`,
@@ -441,6 +448,16 @@ export function apply(ctx) {
     targetSession: 'isolated-miloco',
     pushEnabled: false,
   });
+  const eventMappings = [
+    { key: 'door.open', template: '{{room}} {{device}}', mode: 'steer' },
+    { key: 'sensor', template: '{{value}}', mode: 'context-only' },
+  ];
+  const mapped = await fetch(`${base}/api/plutocrown-miloco/settings`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ eventMappings }),
+  });
+  assert.equal(mapped.status, 200);
   const policy = await fetch(`${base}/api/plutocrown-miloco/settings`, {
     method: 'POST',
     headers,
@@ -459,6 +476,7 @@ export function apply(ctx) {
       'utf8',
     ),
   );
+  assert.deepEqual(persisted.eventMappings, eventMappings);
   assert.equal(persisted.targetSession, 'isolated-miloco');
   assert.equal(persisted.readOnly, false);
   assert.equal(persisted.pushEnabled, false);
@@ -509,6 +527,58 @@ export function apply(ctx) {
     body: JSON.stringify({ id: 'miloco-retired', text: 'fixture' }),
   });
   assert.equal(retiredEvent.status, 400);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const injected = await fetch(saved.agent.webhook_url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + saved.agent.auth_bearer,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({
+        action: 'agent',
+        payload: {
+          idempotencyKey: 'context-probe',
+          message: JSON.stringify({ eventKey: 'sensor', value: 'offline' }),
+        },
+      }),
+    });
+    assert.deepEqual(await injected.json(), {
+      code: 0,
+      message: '',
+      data: { runId: 'miloco-context-probe', status: 'ok' },
+    });
+  }
+  const probe = await fetch(
+    base + '/api/miloco-verification/capabilities?sessionId=isolated-miloco',
+    { headers },
+  );
+  const {
+    status: agentStatus,
+    queued,
+    context,
+    historySkill,
+  } = await probe.json();
+  assert.equal(agentStatus, 'idle');
+  assert.equal(queued, 0);
+  assert.deepEqual(context, [
+    { kind: 'miloco-event', authority: 'data_only', text: 'offline' },
+  ]);
+  const historyDir = join(profile, 'data/plutocrown-miloco/event-history');
+  assert.ok(historySkill.includes(historyDir));
+  const historyFiles = (await readdir(historyDir)).filter((name) =>
+    name.endsWith('.jsonl'),
+  );
+  const observations = (
+    await Promise.all(
+      historyFiles.map((file) => readFile(join(historyDir, file), 'utf8')),
+    )
+  )
+    .join('')
+    .trim()
+    .split('\n');
+  assert.equal(observations.length, 1);
+  assert.equal(JSON.parse(observations[0]).message, 'offline');
   const trace = await fetch(saved.agent.webhook_url, {
     method: 'POST',
     headers: {
@@ -529,7 +599,7 @@ export function apply(ctx) {
   await host.exited;
   await drained;
   console.log(
-    'Native DSH host-wide tools/skills across Standard/PTC/Minimal, default session creation, authorization, protected main-session selection, persisted policy and native webhook verified; mock backend only, no model/device calls',
+    'Native DSH host-wide tools/skills across Standard/PTC/Minimal, default session creation, authorization, protected main-session selection, persisted policy and idle context-only webhook verified; mock backend only, no model/device calls',
   );
 } finally {
   if (host && host.exitCode === null) {

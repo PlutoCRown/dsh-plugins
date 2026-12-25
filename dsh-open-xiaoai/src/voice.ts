@@ -150,8 +150,11 @@ export class VoiceLibrary {
     return { total: result.length, items: result.slice(offset, offset + 20) };
   }
   async audio(id: string) {
-    await this.metadata(id);
-    return pcm(await readFile(join(this.directory, id, 'clip.wav')));
+    const { text } = await this.metadata(id);
+    return {
+      text,
+      samples: pcm(await readFile(join(this.directory, id, 'clip.wav'))),
+    };
   }
   async remove(id: string) {
     await this.metadata(id);

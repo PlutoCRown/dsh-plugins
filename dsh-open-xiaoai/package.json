@@ -1,6 +1,6 @@
 {
   "name": "@plutocrown/dsh-open-xiaoai",
-  "version": "0.6.0",
+  "version": "0.8.1",
   "type": "module",
   "description": "小爱音箱接入 DSH 主会话，支持原生语音回复、Breeze 播报与预制语音库。",
   "publishConfig": {
@@ -65,6 +65,7 @@
       "store",
       "protocol",
       "transport",
+      "playback",
       "input",
       "followup",
       "lights",

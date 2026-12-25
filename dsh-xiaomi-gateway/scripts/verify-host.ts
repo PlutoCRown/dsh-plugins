@@ -43,15 +43,23 @@ try {
     }),
   );
   await writeFile(join(profile, 'cordis.yml'), '[]\n');
-  const inspector = join(sandbox, 'capabilities.mjs');
+  const inspector = join(profile, 'capabilities.mjs');
   await writeFile(
     inspector,
-    `export const inject = ['connection', 'sessionController', 'tools'];
+    `export const inject = ['connection', 'sessionController', 'tools','systemPrompt'];
 export function apply(ctx) {
   ctx.effect(() => ctx.connection.fetch.register({ path: '/api/gateway-verification/capabilities', methods: ['GET'], requestBody: 'buffered', async fetch(request) {
     const { agent, error } = await ctx.sessionController.resolveAgent(new URL(request.url).searchParams.get('sessionId'));
     if (error || !agent) return Response.json({ error: 'session unavailable' }, { status: 400 });
-    return Response.json({ tools: ctx.tools.schemas(agent).map(tool => tool.name) });
+    const tools = (ctx.tools.getAll?.(agent) ?? ctx.tools.schemas(agent)).map(tool=>tool.name);
+    if(tools.includes('run_code') && ctx.tools.getAll) {
+      const { ToolStep } = await import('@deepseek-ai/dsh-tools/pipeline');
+      const toolStep = ToolStep.capture(ctx.tools,agent);
+      const {sections}=await ctx.systemPrompt.assemble({scope:agent,toolStep});
+      const sdk=sections.find(s=>s.name==='tools:sdk')?.text??'';
+      for(const name of ['xiaomi_gateway','xiaomi_gateway_automation','skill']) if(sdk.includes(name+'(')||sdk.includes(name+':'))tools.push(name);
+    }
+    return Response.json({tools});
   } }));
 }`,
   );
@@ -190,6 +198,11 @@ export function apply(ctx) {
       catalog.skills.some((skill) => skill.name === 'xiaomi-gateway'),
       `${preset} inherits gateway Skill`,
     );
+    assert.ok(
+      catalog.skills.some(
+        (skill) => skill.name === 'xiaomi-gateway-automation',
+      ),
+    );
     const capabilities = await fetch(
       `${base}/api/gateway-verification/capabilities?sessionId=${sessionId}`,
       { headers },
@@ -202,6 +215,7 @@ export function apply(ctx) {
       tools.includes('xiaomi_gateway'),
       `${preset} inherits gateway tool`,
     );
+    assert.ok(tools.includes('xiaomi_gateway_automation'));
     assert.ok(tools.includes('skill'), `${preset} inherits Skill loader`);
   }
   const status = await fetch(api + 'status', { headers });

@@ -2,13 +2,17 @@ import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { volumeSchema } from './public.js';
 import { VoiceLibrary, clipId, pcm, speechText, synthesize } from './voice.js';
 import type {
   HostContext,
+  Jobs,
+  JobOutcome,
   Settings,
   VoiceTool,
   Agent,
   StepMessage,
+  VoiceOrigin,
 } from './types.js';
 import type { Transport } from './transport.js';
 
@@ -21,8 +25,21 @@ const saveOrFind = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('delete'), id: clipId }),
 ]);
-const speak = z.strictObject({ text: speechText });
-const play = z.strictObject({ id: clipId });
+const volume = volumeSchema.optional();
+const speak = z.strictObject({ text: speechText, volume });
+const breezeSpeak = speak.extend({ wait: z.boolean().default(false) });
+const play = z.strictObject({ id: clipId, volume });
+const volumeHint =
+  '通常省略 volume，只有需要大声呼叫人时才传入，仅对本次播报生效。';
+const brevityHint =
+  '每轮尽量只说一句简短自然的话，直接说重点。不要复述用户的问题或重复用户已知的内容，也不要把长回复拆成多次播报。';
+const playbackHint = brevityHint + volumeHint;
+const volumeField = {
+  type: 'integer',
+  minimum: 0,
+  maximum: 100,
+  description: volumeHint,
+};
 const textField = { type: 'string', minLength: 1, maxLength: 500 };
 const idField = { type: 'string', pattern: '^[0-9a-f]{24}$' };
 const params = (properties: Record<string, unknown>, required: string[]) => ({
@@ -38,6 +55,10 @@ const output: VoiceTool['output'] = {
 type Speaker = Pick<Transport, 'say' | 'play' | 'speakerSignal'>;
 type Execute = VoiceTool['execute'];
 
+// Keep the routing decision visible even when the model skips the skill body.
+const replyPolicy =
+  '用户指定声音优先，“说话好听一点”“温柔点”从本句起直接用 breeze_tts。否则按本轮目的选声音。问问题求答案、执行任务和确认结果，优先用 xiaoai_say 快速回复。聊天优先用 breeze_tts 自然、有感情地回应，包括打招呼、普通闲聊、玩笑和陪伴，无需明显情绪，不先用原声应答。“你今天过得怎么样？”属于聊天。';
+
 export class Speech {
   private epoch = new AbortController();
   private speaking = false;
@@ -47,11 +68,20 @@ export class Speech {
     private settings: () => Settings,
     private speaker: Speaker,
     private generate = synthesize,
-    private onPlayback?: (active: boolean) => void,
+    private onPlayback?: (
+      active: boolean,
+      agent?: Agent,
+      text?: string,
+    ) => void,
     private onSynthesis?: (active: boolean) => void,
+    private jobs?: Jobs,
   ) {}
-  private async play(action: () => Promise<void>) {
-    this.onPlayback?.(true);
+  private async play(
+    action: () => Promise<void>,
+    agent?: Agent,
+    text?: string,
+  ) {
+    this.onPlayback?.(true, agent, text);
     try {
       await action();
     } finally {
@@ -68,15 +98,21 @@ export class Speech {
       throw new Error('仅限当前选定的小爱主会话。');
     return id;
   }
-  private async broadcast(
-    exec: Parameters<Execute>[1],
-    action: (signal: AbortSignal, session: string) => Promise<void>,
-  ) {
+  private authorize(exec: Parameters<Execute>[1]) {
     const id = this.session(exec.agent);
     const settings = this.settings();
     if (!settings.enabled || !settings.takeover)
       throw new Error('音箱接管已关闭，请仅文字回复。');
     if (this.speaking) throw new Error('正在播报，请勿重复调用。');
+    exec.signal.throwIfAborted();
+    this.speaker.speakerSignal.throwIfAborted();
+    return id;
+  }
+  private async broadcast(
+    exec: Parameters<Execute>[1],
+    action: (signal: AbortSignal, session: string) => Promise<void>,
+  ) {
+    const id = this.authorize(exec);
     const signal = AbortSignal.any([
       exec.signal,
       this.epoch.signal,
@@ -90,6 +126,83 @@ export class Speech {
       return JSON.stringify({ status: 'sent' });
     } finally {
       this.speaking = false;
+    }
+  }
+  private async breeze(input: unknown, exec: Parameters<Execute>[1]) {
+    const { text, volume, wait } = breezeSpeak.parse(input);
+    const speakNow = (
+      signal: AbortSignal,
+      progress?: (phase: string) => void,
+    ) =>
+      this.broadcast({ agent: exec.agent, signal }, async (active) => {
+        this.onSynthesis?.(true);
+        try {
+          progress?.('Synthesizing');
+          const wav = await this.generate(text, active);
+          active.throwIfAborted();
+          const samples = pcm(wav);
+          progress?.('Playing');
+          await this.play(
+            () =>
+              this.speaker.play(
+                samples,
+                active,
+                volume ?? this.settings().breezeVolume,
+              ),
+            exec.agent,
+            text,
+          );
+        } finally {
+          this.onSynthesis?.(false);
+        }
+      });
+    if (wait || !this.jobs) return speakNow(exec.signal);
+    const owner = this.authorize(exec);
+    try {
+      const jobId = this.jobs.start({
+        kind: 'breeze',
+        label: 'Breeze TTS',
+        owner,
+        ...(exec.callId && exec.rootCallId
+          ? { toolCall: { callId: exec.callId, rootCallId: exec.rootCallId } }
+          : {}),
+        run: (job) => {
+          // The host owns the work after admission. The tool call can end immediately.
+          const controller = new AbortController();
+          const signal = AbortSignal.any([
+            controller.signal,
+            this.epoch.signal,
+            this.speaker.speakerSignal,
+          ]);
+          const done = speakNow(signal, (line) =>
+            job.updateProgress(line),
+          ).then<JobOutcome, JobOutcome>(
+            (result) => ({ status: 'completed', result }),
+            (error) =>
+              signal.aborted ||
+              (error instanceof Error && error.name === 'AbortError')
+                ? { status: 'killed' }
+                : {
+                    status: 'failed',
+                    detail:
+                      error instanceof Error
+                        ? error.message
+                        : 'Breeze TTS failed',
+                  },
+          );
+          return { cancel: () => controller.abort(), done };
+        },
+      });
+      return JSON.stringify({ status: 'accepted', jobId });
+    } catch (error) {
+      // Minimal has no job controller. DSH rejects it before run() owns any work.
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'JOB_CONTROLLER_UNAVAILABLE'
+      )
+        return speakNow(exec.signal);
+      throw error;
     }
   }
   private async library(input: unknown, exec: Parameters<Execute>[1]) {
@@ -147,32 +260,33 @@ export class Speech {
     return [
       tool(
         'xiaoai_say',
-        '用小爱原生 TTS 播报，延迟低。适合需要快速响应的简单任务、简短问答或用户指定原声播报。',
-        params({ text: textField }, ['text']),
+        '用小爱原生 TTS 快速回复问题、任务执行结果或用户指定的原声播报。聊天（含普通闲聊）或要求声音更好听时用 breeze_tts。普通文字对话默认静默。' +
+          playbackHint,
+        params({ text: textField, volume: volumeField }, ['text']),
         (input, exec) => {
-          const { text } = speak.parse(input);
+          const { text, volume } = speak.parse(input);
           return this.broadcast(exec, (signal) =>
-            this.play(() => this.speaker.say(text, signal)),
+            this.play(() => this.speaker.say(text, signal, volume)),
           );
         },
       ),
       tool(
         'breeze_tts',
-        '用 Breeze 合成自然、有情感的语音并在小爱音箱播报，不保存。适合非快速响应需求（如长任务结果、闲聊陪伴、授权提醒）或要求声音更好听时使用。',
-        params({ text: textField }, ['text']),
-        (input, exec) => {
-          const { text } = speak.parse(input);
-          return this.broadcast(exec, async (signal) => {
-            this.onSynthesis?.(true);
-            try {
-              const wav = await this.generate(text, signal);
-              signal.throwIfAborted();
-              await this.play(() => this.speaker.play(pcm(wav), signal));
-            } finally {
-              this.onSynthesis?.(false);
-            }
-          });
-        },
+        '用 Breeze 合成并在小爱音箱播报，不保存。聊天首选，包括普通闲聊、问候、陪伴、情感交流。用户说“说话好听一点”或要求温柔自然的声音时直接用它。也用于已授权的叫醒和提醒。普通文字对话默认静默。' +
+          playbackHint,
+        params(
+          {
+            text: textField,
+            volume: volumeField,
+            wait: {
+              type: 'boolean',
+              description:
+                '默认 false，提交 DSH 后台任务，收到 accepted 后不要等待或重复播报。仅明确要求同步等待时设为 true。',
+            },
+          },
+          ['text'],
+        ),
+        (input, exec) => this.breeze(input, exec),
       ),
       tool(
         'voice_library',
@@ -191,16 +305,27 @@ export class Speech {
       ),
       tool(
         'voice_play',
-        '在小爱音箱立即播放 voice_library 返回的预制语音 ID。无需启动 Breeze，不再合成。',
-        params({ id: idField }, ['id']),
+        '在小爱音箱立即播放 voice_library 返回的预制语音 ID。无需启动 Breeze，不再合成。' +
+          playbackHint,
+        params({ id: idField, volume: volumeField }, ['id']),
         (input, exec) => {
-          const { id } = play.parse(input);
+          const { id, volume } = play.parse(input);
           return this.broadcast(exec, async (signal, session) => {
-            const samples = await new VoiceLibrary(this.root, session).audio(
-              id,
-            );
+            const { samples, text } = await new VoiceLibrary(
+              this.root,
+              session,
+            ).audio(id);
             signal.throwIfAborted();
-            await this.play(() => this.speaker.play(samples, signal));
+            await this.play(
+              () =>
+                this.speaker.play(
+                  samples,
+                  signal,
+                  volume ?? this.settings().breezeVolume,
+                ),
+              exec.agent,
+              text,
+            );
           });
         },
       ),
@@ -208,28 +333,58 @@ export class Speech {
   }
 }
 
-// Match the host-generated message identity, not user-controlled text or an RPC prefix alone.
+const sourceLabels = {
+  native:
+    '小爱原生识别，通常由用户主动唤醒，优先视为在对你说话，但未独立验证唤醒词',
+  continuous: '小爱持续监听（连续对话），没有新的唤醒依据',
+  playback: '小爱持续监听（播报期间收音），可能是插话，也可能是播报回声',
+  other: '普通输入，默认只用文字回复',
+};
+const listeningHint =
+  '对持续监听逐条判断是否在对你说话。结合上下文保留明确的追问、回答和指令，即使很短，如“再暗一点”“停一下”。疑似背景音、电视、旁人交谈、回声、误识别或意图不明的片段直接忽略，不追问、不播报、不输出文字、不据此调用工具或中断已有任务。若只有这类片段且没有其他待办，静默结束。';
+
+// Match host-generated IDs, including multiple steers claimed in one step.
 export class VoiceSource {
   constructor(private onTurn?: (agent: Agent, voice: boolean) => void) {}
-  private pending = new WeakMap<Agent, string>();
-  mark(agent: Agent, message: unknown) {
+  private pending = new WeakMap<Agent, Map<string, VoiceOrigin>>();
+  mark(agent: Agent, message: unknown, origin: VoiceOrigin) {
     const { id } = z.object({ id: z.string() }).parse(message);
-    this.pending.set(agent, id);
+    const pending = this.pending.get(agent) ?? new Map<string, VoiceOrigin>();
+    pending.set(id, origin);
+    // Rejected or cancelled inputs may never reach pre-step.
+    if (pending.size > 128) pending.delete(pending.keys().next().value!);
+    this.pending.set(agent, pending);
   }
   hint(agent: Agent, messages: StepMessage[], settings: Settings) {
-    const user = messages.findLast((m) => m.source.kind === 'user');
-    if (!user) return;
-    const voice = this.pending.get(agent) === user.id;
-    if (voice) this.pending.delete(agent);
+    const pending = this.pending.get(agent);
+    const origins = messages
+      .filter((m) => m.source.kind === 'user')
+      .map(({ id }) => {
+        const origin = pending?.get(id) ?? 'other';
+        pending?.delete(id);
+        return origin;
+      });
     if (
+      !origins.length ||
       !settings.enabled ||
       !settings.takeover ||
       settings.targetSession !== agent.session.id
     )
       return;
-    this.onTurn?.(agent, voice);
-    if (!voice) return;
-    return '本轮来自小爱音箱语音输入，用户此时无法查看直接输出，优先使用语音输出，使用方法阅读 xiaoai-voice skill。';
+    this.onTurn?.(agent, origins.at(-1) !== 'other');
+    if (origins.every((origin) => origin === 'other'))
+      return {
+        origins,
+        text: '本轮不是小爱音箱输入。即使聊天也默认只回复文字。仅在用户明确要求音箱播报或已授权的提醒到期时才出声，此时聊天或要求好听的声音优先用 breeze_tts。',
+      };
+    const sources = origins
+      .map((origin, i) => `第${i + 1}条：${sourceLabels[origin]}`)
+      .join('。');
+    const listening = origins.some(
+      (o) => o === 'continuous' || o === 'playback',
+    );
+    const text = `本次新增的用户消息按顺序标记来源。${sources}。${listening ? listeningHint : ''}只对需要回应的小爱语音按以下规则处理。用户可能看不到文字，要求静默时只回文字，否则通过音箱回应。${brevityHint}问答直接给答案，执行任务只报结果，闲聊自然接话。用户明确要求详述、朗读或重说时按要求播报。${replyPolicy}指定播放预制语音时可直接 voice_play。先确认操作结果再播报，不朗读隐私或工具细节。breeze_tts 返回 accepted 代表后台已接手，不要等待、轮询或重复播报。用户明确要求停止播报时用 job_kill 取消。除非用户要求文字回复，否则可以不再输出文字，或只写下需要留存的内容，无需复述播报。播报失败时在对话里简短说明。仅本轮有效。`;
+    return { origins, text };
   }
 }
 
@@ -250,7 +405,7 @@ export function registerVoice(
       name: 'xiaoai-voice',
       source: '@plutocrown/dsh-open-xiaoai',
       description:
-        '小爱音箱语音输出与预制语音管理。适用于语音输入回复、主动音箱播报或管理预制语音。',
+        '小爱音箱语音回复。问问题、执行任务用原生 TTS 快速回复，闲聊、陪伴或要求“说话好听一点”时用 Breeze 情感回复。也用于授权的叫醒、提醒及预制语音管理与播放。',
       path,
       content,
       resourceBase: { kind: 'directory', path: dirname(path) },
@@ -259,16 +414,20 @@ export function registerVoice(
   ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
     const decision = await next();
     if (decision.kind === 'reject' || signal.aborted) return decision;
-    const text = origin.hint(agent, messages, settings());
-    if (!text) return decision;
+    const hint = origin.hint(agent, messages, settings());
+    if (!hint) return decision;
     const context = createMessage({
       content: [
         {
           type: 'text',
-          text: `<system-reminder>\n${text}\n</system-reminder>`,
+          text: `<system-reminder>\n${hint.text}\n</system-reminder>`,
         },
       ],
-      source: { kind: 'xiaoai-voice', form: 'instructions' },
+      source: {
+        kind: 'xiaoai-voice',
+        form: 'instructions',
+        origins: hint.origins,
+      },
     });
     return { ...decision, messages: [...decision.messages, context] };
   });

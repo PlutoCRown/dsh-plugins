@@ -65,7 +65,11 @@ export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
       if (
         previous.gatewayUrl !== result.gatewayUrl ||
         previous.gatewayDid !== result.gatewayDid ||
-        previous.agentEnabled !== result.agentEnabled
+        previous.agentEnabled !== result.agentEnabled ||
+        previous.agentEditRules !== result.agentEditRules ||
+        previous.agentToggleRules !== result.agentToggleRules ||
+        previous.agentVariables !== result.agentVariables ||
+        previous.agentDeleteRules !== result.agentDeleteRules
       )
         await agent.invalidate();
       return result;

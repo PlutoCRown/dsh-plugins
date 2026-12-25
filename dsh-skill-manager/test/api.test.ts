@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { apply, type HostContext } from '../src/index.js';
+import { apply, type HostContext, type HostServices } from '../src/index.js';
 import { API_PATH, PRESET_MODULE, PROVIDER, SERVICE, STATE_DIR } from '../src/constants.js';
 import type { policyFor } from '../src/modes.js';
 import type { PluginRow } from '../src/rows.js';
@@ -43,6 +43,7 @@ async function fixture(
   origin: 'file' | 'bundled' | 'virtual' = 'file',
   savedAgent = false,
   tools: object = directTools,
+  inventory = false,
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'skill-manager-api-'));
   const previousHome = process.env.DSH_HOME;
@@ -67,35 +68,7 @@ async function fixture(
   let route: Parameters<HostContext['connection']['fetch']['register']>[0] | undefined;
   const disposers: (() => void)[] = [];
   cleanup.push(async () => { for (const dispose of disposers.reverse()) dispose(); });
-  apply({
-    configEditor: {
-      documentPath: join(directory, 'profile.yml'),
-      configuration: () => entries.map((entry) => ({ entry, inherited: { plugins: builtIn } })),
-      async edit(entry, update) {
-        const current = entries.find((candidate) => candidate === entry);
-        if (!current) throw new Error('Unexpected preset');
-        current.options.config.plugins = update(current.options.config, { plugins: builtIn }).plugins ?? [];
-      },
-    },
-    agentPresets: {
-      defaultId: 'standard',
-      list: async () => configs.map(({ id }) => ({ id })),
-      async acquireScope(id) {
-        leases++;
-        return { key: id, async [Symbol.asyncDispose]() { leases--; } };
-      },
-    },
-    connection: { fetch: { register(value) { route = value; return () => { route = undefined; }; } } },
-    provide(name, value) {
-      if (name !== SERVICE) throw new Error('Unexpected service');
-      // Use the plugin's own policy service as the registry's snapshot source.
-      const parsed = z.object({ policyFor: z.custom<(preset: string) => ReturnType<typeof policyFor>>((fn) => typeof fn === 'function') }).parse(value);
-      service = parsed;
-    },
-    get(name) {
-      if (name === 'tools') return tools;
-      if (name !== 'skills') return undefined;
-      return {
+  const services: HostServices = { tools, skills: {
         async snapshot({ scope }: { scope: string }) {
           scans.set(scope, (scans.get(scope) ?? 0) + 1);
           if (!service) throw new Error('Missing policy service');
@@ -111,8 +84,34 @@ async function fixture(
             invocation: { modelInvocable: state === 'on' || state === 'agent', userInvocable: state === 'on' || state === 'user' },
           }] };
         },
-      };
+      } };
+  apply({
+    configEditor: {
+      documentPath: join(directory, 'profile.yml'),
+      configuration: () => entries.map((entry) => ({ entry, inherited: { plugins: builtIn } })),
+      async edit(entry, update) {
+        const current = entries.find((candidate) => candidate === entry);
+        if (!current) throw new Error('Unexpected preset');
+        current.options.config.plugins = update(current.options.config, { plugins: builtIn }).plugins ?? [];
+      },
     },
+    agentPresets: {
+      defaultId: 'standard',
+      list: async () => configs.map(({ id }) => ({ id })),
+      ...(inventory ? { compositionInventory: async () => configs.map(({ id }) => ({ id, rows: [{ moduleName: '@deepseek-ai/dsh-tool-skill', enabled: id === 'standard' }] })) } : {}),
+      async acquireScope(id) {
+        leases++;
+        return { key: id, async [Symbol.asyncDispose]() { leases--; } };
+      },
+    },
+    connection: { fetch: { register(value) { route = value; return () => { route = undefined; }; } } },
+    provide(name, value) {
+      if (name !== SERVICE) throw new Error('Unexpected service');
+      // Use the plugin's own policy service as the registry's snapshot source.
+      const parsed = z.object({ policyFor: z.custom<(preset: string) => ReturnType<typeof policyFor>>((fn) => typeof fn === 'function') }).parse(value);
+      service = parsed;
+    },
+    get(name) { return services[name]; },
     effect(setup) { const dispose = setup(); if (dispose) disposers.push(dispose); },
   });
   async function request(body: object) {
@@ -135,6 +134,21 @@ const rootTools = {
     return name === entry ? { name } : undefined;
   },
 };
+
+test('older PTC roots can use explicit composition inventory without guessing', async () => {
+  const f = await fixture('file', false, {
+    get(name: string) { return name === 'run_code' ? { name } : undefined; },
+  }, true);
+  const result = await f.list();
+  expect(result.errors).toEqual({});
+  expect(result.modes.map(({ id, hasSkillTool }) => [id, hasSkillTool])).toEqual([
+    ['standard', true], ['minimal', false],
+  ]);
+  expect(result.modes[0]?.tokens).toBeGreaterThan(0);
+  expect(result.modes[1]?.tokens).toBeUndefined();
+  expect(result.skills[0]?.modes).toEqual({ standard: 'on', minimal: 'on' });
+  expect(f.leases).toBe(0);
+});
 
 test('list keeps Standard, full PTC and unregistered preset snapshots distinct', async () => {
   const f = await fixture('file', false, {

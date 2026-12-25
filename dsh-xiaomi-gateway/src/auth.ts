@@ -126,7 +126,7 @@ export class Auth {
       throw new Error(
         purpose === 'web'
           ? '自动登录已关闭，请在官方页面手动输入登录码。'
-          : '请先开启 Agent 只读查询。',
+          : '请先开启 Agent 查询网关。',
       );
     const status = await this.status();
     if (!status.authorized)

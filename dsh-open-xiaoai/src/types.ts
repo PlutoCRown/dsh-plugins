@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import type {
   publicSettingsSchema,
   selectionSchema,
@@ -10,8 +10,10 @@ export interface Settings {
   takeover: boolean;
   customWake: boolean;
   continuous: boolean;
+  bargeIn: boolean;
   dialogueLights: boolean;
   breezeAutoStart: boolean;
+  breezeVolume: number;
   bindHost: string;
   port: number;
   advertiseHost: string;
@@ -30,10 +32,27 @@ export interface Profile {
 export interface Agent {
   session: { id: string };
   status?: string;
-  followup(message: unknown): void;
-  steer?(message: unknown): void;
+  steer(message: unknown): void;
+}
+export interface JobOutcome {
+  status: 'completed' | 'failed' | 'killed';
+  result?: string;
+  detail?: string;
+}
+export interface Jobs {
+  start(spec: {
+    kind: 'breeze';
+    label: string;
+    owner: string;
+    toolCall?: { callId: string; rootCallId: string };
+    run(job: { updateProgress(line: string): void }): {
+      cancel(): void;
+      done: Promise<JobOutcome>;
+    };
+  }): string;
 }
 export interface HostContext {
+  jobs: Jobs;
   get(name: 'profileContext'): Profile | undefined;
   effect(
     setup: () => void | (() => void | Promise<void>),
@@ -75,6 +94,9 @@ export interface HostContext {
     resolveAgent(id: string): Promise<{ error?: unknown; agent?: Agent }>;
   };
 }
+export const localVoiceOriginSchema = z.enum(['continuous', 'playback']);
+export type LocalVoiceOrigin = z.infer<typeof localVoiceOriginSchema>;
+export type VoiceOrigin = 'native' | LocalVoiceOrigin;
 export interface Recognition {
   id: string;
   text: string;
@@ -91,6 +113,7 @@ export type InputStatus = Omit<
   z.infer<typeof statusSchema>,
   | keyof TransportStatus
   | keyof Selection
+  | 'speakerVolume'
   | 'breezeState'
   | 'followupState'
   | 'lightsError'
@@ -109,7 +132,12 @@ export interface VoiceTool {
   };
   execute(
     args: unknown,
-    execution: { agent?: Agent; signal: AbortSignal },
+    execution: {
+      agent?: Agent;
+      signal: AbortSignal;
+      callId?: string;
+      rootCallId?: string;
+    },
   ): Promise<string>;
 }
 export interface StepMessage {

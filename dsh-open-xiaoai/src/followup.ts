@@ -2,20 +2,34 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
-import type { Agent, Settings } from './types.js';
+import {
+  localVoiceOriginSchema,
+  type LocalVoiceOrigin,
+  type Agent,
+  type Settings,
+} from './types.js';
 import type { Transport } from './transport.js';
 
-const result = z.object({ text: z.string().trim().min(1).max(4000) });
+const result = z.union([
+  z.strictObject({
+    text: z.string().trim().min(1).max(4000),
+    origin: localVoiceOriginSchema.optional(),
+  }),
+  z.strictObject({ activity: z.literal(true) }),
+]);
+const words = (value: string) =>
+  value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 export function recognizer(
   home: string,
-  text: (value: string) => void,
+  text: (value: string, origin?: LocalVoiceOrigin) => void,
   fail: () => void,
   done: () => void,
+  activity: () => void,
 ) {
   const worker = spawn(
     join(home, '.venv/bin/python'),
-    ['-u', join(home, 'followup.py')],
+    ['-u', join(home, 'followup.py'), '--report-source'],
     {
       stdio: ['pipe', 'pipe', 'ignore'],
       env: {
@@ -30,17 +44,19 @@ export function recognizer(
   worker.on('close', (code) => (code === 0 ? done() : fail()));
   createInterface({ input: worker.stdout }).on('line', (line) => {
     try {
-      text(result.parse(JSON.parse(line)).text);
+      const event = result.parse(JSON.parse(line));
+      if ('activity' in event) activity();
+      else text(event.text, event.origin);
     } catch {
       fail();
     }
   });
   return {
-    send(data: Buffer) {
+    send(data: Buffer, reference = false) {
       // Bound the queue while the local model loads. Zero length marks playback.
       if (worker.stdin.writableLength > 640000) return fail();
       const size = Buffer.alloc(4);
-      size.writeUInt32LE(data.length);
+      size.writeInt32LE(reference ? -data.length : data.length);
       worker.stdin.write(size);
       if (data.length) worker.stdin.write(data);
     },
@@ -62,6 +78,8 @@ interface Window {
   drain?: ReturnType<typeof setTimeout>;
   listening: boolean;
   waiting: boolean;
+  playbackOnly: boolean;
+  idlePending: boolean;
 }
 
 export class FollowUp {
@@ -70,6 +88,11 @@ export class FollowUp {
   private error = false;
   private playing = false;
   private resumeAt = 0;
+  private synthesizing = false;
+  private referenceText?: string;
+  private hasReference = false;
+  private lastReference?: string;
+  onActivity?: () => void;
 
   constructor(
     private device: Pick<Transport, 'capture' | 'speakerSignal'>,
@@ -79,6 +102,7 @@ export class FollowUp {
       agent: Agent,
       text: string,
       signal: AbortSignal,
+      origin: LocalVoiceOrigin,
     ) => Promise<void>,
     private create = recognizer,
     private waitMs = 5000,
@@ -86,7 +110,7 @@ export class FollowUp {
   get state() {
     const w = this.current;
     if (!w || w.capture.signal.aborted) return this.error ? 'error' : 'off';
-    if (this.playing) return 'playing';
+    if (this.playing) return this.hasReference ? 'duplex' : 'playing';
     return w.waiting && w.listening
       ? 'waiting'
       : w.listening
@@ -96,10 +120,10 @@ export class FollowUp {
   get owner() {
     return this.current?.agent;
   }
-  private allowed(agent: Agent) {
+  private allowed(agent: Agent, playbackOnly = false) {
     const s = this.settings();
     return (
-      s.continuous &&
+      (playbackOnly ? s.bargeIn : s.continuous) &&
       s.enabled &&
       s.takeover &&
       s.targetSession === agent.session.id
@@ -108,14 +132,25 @@ export class FollowUp {
   // Called only on a real user message claimed by the selected agent.
   turn(agent: Agent, voice: boolean) {
     if (!voice || !this.allowed(agent)) {
-      if (this.owner === agent) this.stop();
+      if (this.owner === agent && this.current) {
+        if (this.playing && this.referenceText && this.allowed(agent, true))
+          this.current.playbackOnly = true;
+        else this.stop();
+      }
       return;
     }
+    this.open(agent, false);
+  }
+  private open(agent: Agent, playbackOnly: boolean) {
     const existing = this.current;
     if (existing?.agent === agent && !existing.capture.signal.aborted) {
       clearTimeout(existing.idle);
       existing.idle = undefined;
       existing.waiting = false;
+      if (!playbackOnly) {
+        existing.playbackOnly = false;
+        existing.idlePending = false;
+      }
       return;
     }
     this.stop();
@@ -136,9 +171,28 @@ export class FollowUp {
     const deliveries = new Set<Promise<void>>();
     const worker = this.create(
       this.home,
-      (value) => {
-        if (this.current?.cancel !== cancel || !this.allowed(agent)) return;
-        const delivery = this.deliver(agent, value, cancel.signal).catch(fail);
+      (value, captured) => {
+        if (
+          this.current?.cancel !== cancel ||
+          !this.allowed(agent, this.current.playbackOnly)
+        )
+          return;
+        if (this.playing && !this.hasReference) return;
+        const reference = this.playing
+          ? this.referenceText
+          : Date.now() < this.resumeAt + 1000
+            ? this.lastReference
+            : undefined;
+        if (reference?.includes(words(value))) return;
+        // Only old workers lack capture metadata. ASR can finish after playback ends.
+        const origin =
+          captured ?? (this.hasReference ? 'playback' : 'continuous');
+        const delivery = this.deliver(
+          agent,
+          value,
+          cancel.signal,
+          origin,
+        ).catch(fail);
         deliveries.add(delivery);
         void delivery.finally(() => deliveries.delete(delivery));
       },
@@ -151,6 +205,15 @@ export class FollowUp {
           if (this.current?.cancel === cancel) this.stop();
         });
       },
+      () => {
+        if (
+          this.current?.cancel === cancel &&
+          this.hasReference &&
+          !capture.signal.aborted &&
+          this.allowed(agent, true)
+        )
+          this.onActivity?.();
+      },
     );
     const w: Window = {
       agent,
@@ -159,6 +222,8 @@ export class FollowUp {
       worker,
       listening: false,
       waiting: false,
+      playbackOnly,
+      idlePending: false,
     };
     this.current = w;
     capture.signal.addEventListener('abort', () => this.onWaiting?.(false), {
@@ -172,7 +237,7 @@ export class FollowUp {
       .capture(capture.signal, (data) => {
         if (
           capture.signal.aborted ||
-          this.playing ||
+          (this.playing && !this.hasReference) ||
           Date.now() < this.resumeAt
         )
           return;
@@ -190,6 +255,11 @@ export class FollowUp {
   idle(agent: Agent) {
     const w = this.current;
     if (w?.agent !== agent || w.idle || w.capture.signal.aborted) return;
+    if (this.playing || this.synthesizing) {
+      w.idlePending = true;
+      return;
+    }
+    w.idlePending = false;
     this.waitForSpeech(w);
     w.idle = setTimeout(() => {
       if (this.current !== w) return;
@@ -199,19 +269,55 @@ export class FollowUp {
       w.drain = setTimeout(() => this.stop(), 4000);
     }, this.waitMs);
   }
-  playback(active: boolean) {
+  synthesis(active: boolean) {
+    this.synthesizing = active;
+    const w = this.current;
+    if (!active && w?.idlePending) this.idle(w.agent);
+  }
+  reference(frame: Buffer) {
+    const w = this.current;
+    if (
+      !this.playing ||
+      !this.referenceText ||
+      !w ||
+      w.capture.signal.aborted ||
+      !this.allowed(w.agent, true)
+    )
+      return;
+    this.hasReference = true;
+    w.worker.send(frame, true);
+  }
+  playback(active: boolean, agent?: Agent, text?: string) {
+    const wasDuplex = this.hasReference;
+    if (!active) this.lastReference = this.referenceText;
     this.playing = active;
+    this.hasReference = false;
+    this.referenceText = active && text ? words(text) : undefined;
+    if (active && agent && this.referenceText && this.allowed(agent, true))
+      this.open(agent, true);
     if (!active) this.resumeAt = Date.now() + 250;
     const w = this.current;
     if (!w || w.capture.signal.aborted) return;
-    // The agent may still be finishing tools long after the audio has ended.
-    // Show the open microphone now; only start the grace timer at agent idle.
-    if (active) w.worker.send(Buffer.alloc(0));
-    else this.waitForSpeech(w);
+    if (active) {
+      if (w.idle) {
+        clearTimeout(w.idle);
+        w.idle = undefined;
+        w.idlePending = true;
+      }
+      w.worker.send(Buffer.alloc(0));
+    } else if (w.playbackOnly) {
+      this.stop();
+    } else {
+      if (wasDuplex) w.worker.send(Buffer.alloc(0));
+      this.waitForSpeech(w);
+      if (w.idlePending) this.idle(w.agent);
+    }
   }
   stop() {
     const w = this.current;
     this.current = undefined;
+    this.lastReference = undefined;
+    this.hasReference = false;
     this.error = false;
     if (!w) return;
     clearTimeout(w.idle);

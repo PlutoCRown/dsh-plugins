@@ -48,6 +48,26 @@
 .pox-control > * {
   width: 100%;
 }
+.pox-volume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3ch;
+  align-items: center;
+  gap: 12px;
+}
+.pox-volume input {
+  margin: 0;
+  height: 28px;
+  accent-color: var(--dsw-alias-state-business-primary);
+  cursor: pointer;
+}
+.pox-volume input:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.pox-volume output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .pox-hint {
   font-size: 12px;
   line-height: 18px;

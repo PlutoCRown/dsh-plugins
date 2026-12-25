@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { Store, stateDirectory } from './store.js';
 import { readDevices, readLogs, readTasks } from './records.js';
 import { createService, loadCreateUserMessage } from './runtime.js';
+import { GatewayEvents } from './gateway-events.js';
 import { PushService } from './push.js';
 import {
   WEBHOOK,
@@ -22,10 +23,11 @@ export const name = 'plutocrown-miloco';
 export const inject = ['connection', 'webServer', 'sessionController'];
 export const API = '/api/plutocrown-miloco/';
 export { WEBHOOK };
-async function publicSettings(settings: Settings) {
+async function publicSettings(settings: Settings, events: GatewayEvents) {
   const { pushToken, ...publicValue } = settings;
   return {
     ...publicValue,
+    gatewayStatus: Object.fromEntries(events.status),
     pushTokenSet: Boolean(pushToken),
     webhookUrl: await configuredWebhook(settings),
   };
@@ -54,12 +56,25 @@ export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
     (loading ??= loadCreateUserMessage(profile?.dir, profile?.installAnchor)
       .then((createMessage) => {
         if (lifetime.signal.aborted) throw new Error('Miloco 插件已卸载。');
-        return (push = new PushService(ctx, store, createMessage));
+        return (push = new PushService(
+          ctx,
+          store,
+          createMessage,
+          undefined,
+          service,
+        ));
       })
       .catch((error) => {
         loading = undefined;
         throw error;
       }));
+  const gatewayEvents = new GatewayEvents(
+    () => store.settings(),
+    async (event) => (await pushService()).deliver(event),
+  );
+  ctx.inject(['plutocrownGateway'], (scope) => {
+    scope.effect(() => gatewayEvents.start(scope.plutocrownGateway));
+  });
   const route = (
     suffix: string,
     methods: readonly ('GET' | 'POST')[],
@@ -89,13 +104,13 @@ export function apply(ctx: HostContext, initial: Partial<Settings> = {}): void {
   route('settings', ['GET', 'POST'], async (request) => {
     if (request.method === 'POST') {
       const text = await request.text();
-      if (text.length > 16_384) throw new Error('设置内容过大。');
+      if (text.length > 256_000) throw new Error('设置内容过大。');
       const value = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
       if (Object.hasOwn(value, 'targetSession'))
         throw new Error('请使用对话右上角的米家按钮设置主会话。');
-      return publicSettings(await server.updateSettings(value));
+      return publicSettings(await server.updateSettings(value), gatewayEvents);
     }
-    return publicSettings(await store.settings());
+    return publicSettings(await store.settings(), gatewayEvents);
   });
   route('target', ['GET', 'POST'], async (request) => {
     if (request.method === 'POST') {
