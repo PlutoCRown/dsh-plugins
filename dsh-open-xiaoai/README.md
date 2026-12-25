@@ -79,7 +79,7 @@ LX06 的 PCM 推流经过系统混音器。插件在播放前读取当前音量�
 
 ## 语音工具
 
-四个工具与 [xiaoai-voice Skill](skills/xiaoai-voice/SKILL.md) 由现有桥接提供。工具只允许在当前选定的主会话执行。关闭接管后保留主会话和连接，禁止新的播报和输入，取消准备中的播报及 PCM 推流。已交给音箱的原生 TTS 可能继续播放。静默管理预制库仍可使用。
+四个工具与 [xiaoai-voice Skill](skills/xiaoai-voice/SKILL.md) 由现有桥接提供。xiaoai_say 和 breeze_tts 不限制调用会话（仍须开启音箱接管，普通文字对话默认静默）；voice_library 和 voice_play 仍只允许在当前选定的主会话执行。关闭接管后保留主会话和连接，禁止新的播报和输入，取消准备中的播报及 PCM 推流。已交给音箱的原生 TTS 可能继续播放。静默管理预制库仍可使用。
 
 | 工具 | 参数示例 | 行为 |
 | --- | --- | --- |

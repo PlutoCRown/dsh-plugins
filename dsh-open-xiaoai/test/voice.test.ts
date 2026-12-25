@@ -66,12 +66,12 @@ async function fixture() {
     generated.push(text);
     return wav();
   });
-  const run = (svc: Speech, name: string, args: unknown, id = 'first') => {
+  const run = (svc: Speech, name: string, args: unknown, id: string | null = 'first') => {
     const tool = svc.tools().find((t) => t.name === name);
     if (!tool) throw new Error(name);
     return tool
       .execute(args, {
-        agent: { session: { id }, steer() {} },
+        ...(id === null ? {} : { agent: { session: { id }, steer() {} } }),
         signal: new AbortController().signal,
       })
       .then((value): unknown => JSON.parse(value));
@@ -132,6 +132,41 @@ test('save once, restart, query and play without Breeze, isolate and delete both
       (name) => name.endsWith('.wav') || name.endsWith('.json'),
     ),
   ).toHaveLength(0);
+});
+
+test('direct speech tools accept another or no session but saved voices remain scoped', async () => {
+  const f = await fixture();
+  expect(await f.run(f.speech, 'xiaoai_say', { text: 'other' }, 'other')).toEqual({ status: 'sent' });
+  expect(await f.run(f.speech, 'breeze_tts', { text: 'other', wait: true }, 'other')).toEqual({ status: 'sent' });
+  expect(await f.run(f.speech, 'xiaoai_say', { text: 'no agent' }, null)).toEqual({ status: 'sent' });
+  expect(await f.run(f.speech, 'breeze_tts', { text: 'no agent' }, null)).toEqual({ status: 'sent' });
+  await expect(f.run(f.speech, 'voice_library', { action: 'list' }, 'other')).rejects.toThrow('仅限当前选定的小爱主会话');
+  await expect(f.run(f.speech, 'voice_play', { id: 'a'.repeat(24) }, 'other')).rejects.toThrow('仅限当前选定的小爱主会话');
+  f.settings.takeover = false;
+  await expect(f.run(f.speech, 'xiaoai_say', { text: 'disabled' }, 'other')).rejects.toThrow();
+  await expect(f.run(f.speech, 'breeze_tts', { text: 'disabled' }, 'other')).rejects.toThrow();
+  expect(f.spoken).toEqual(['other', 'no agent']);
+  expect(f.generated).toEqual(['other', 'no agent']);
+  expect(f.played).toHaveLength(2);
+});
+
+test('Breeze background job owns the calling session, not the selected speaker session', async () => {
+  const f = await fixture();
+  type Spec = Parameters<Jobs['start']>[0];
+  const jobs: ReturnType<Spec['run']>[] = [];
+  const host: Jobs = {
+    start(spec) {
+      expect(spec.owner).toBe('other');
+      jobs.push(spec.run({ updateProgress() {} }));
+      return 'other-job';
+    },
+  };
+  const svc = f.service(async () => wav(), host);
+  expect(await f.run(svc, 'breeze_tts', { text: 'hello' }, 'other')).toEqual({ status: 'accepted', jobId: 'other-job' });
+  expect((await jobs[0]!.done).status).toBe('completed');
+  expect(await f.run(svc, 'breeze_tts', { text: 'no agent' }, null)).toEqual({ status: 'sent' });
+  expect(jobs).toHaveLength(1);
+  expect(f.played).toHaveLength(2);
 });
 
 test('takeover gates all playback, closing and reopening it cannot revive in-flight synthesis', async () => {

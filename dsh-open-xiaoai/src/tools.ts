@@ -98,21 +98,19 @@ export class Speech {
       throw new Error('仅限当前选定的小爱主会话。');
     return id;
   }
-  private authorize(exec: Parameters<Execute>[1]) {
-    const id = this.session(exec.agent);
+  private requirePlaybackReady(exec: Parameters<Execute>[1]) {
     const settings = this.settings();
     if (!settings.enabled || !settings.takeover)
       throw new Error('音箱接管已关闭，请仅文字回复。');
     if (this.speaking) throw new Error('正在播报，请勿重复调用。');
     exec.signal.throwIfAborted();
     this.speaker.speakerSignal.throwIfAborted();
-    return id;
   }
   private async broadcast(
     exec: Parameters<Execute>[1],
-    action: (signal: AbortSignal, session: string) => Promise<void>,
+    action: (signal: AbortSignal) => Promise<void>,
   ) {
-    const id = this.authorize(exec);
+    this.requirePlaybackReady(exec);
     const signal = AbortSignal.any([
       exec.signal,
       this.epoch.signal,
@@ -121,7 +119,7 @@ export class Speech {
     signal.throwIfAborted();
     this.speaking = true;
     try {
-      await action(signal, id);
+      await action(signal);
       signal.throwIfAborted();
       return JSON.stringify({ status: 'sent' });
     } finally {
@@ -156,8 +154,11 @@ export class Speech {
           this.onSynthesis?.(false);
         }
       });
-    if (wait || !this.jobs) return speakNow(exec.signal);
-    const owner = this.authorize(exec);
+    // The session ID is only a job owner, not a playback authorization check.
+    // Without an owning session, use synchronous playback instead.
+    const owner = exec.agent?.session.id;
+    if (wait || !this.jobs || !owner) return speakNow(exec.signal);
+    this.requirePlaybackReady(exec);
     try {
       const jobId = this.jobs.start({
         kind: 'breeze',
@@ -260,7 +261,7 @@ export class Speech {
     return [
       tool(
         'xiaoai_say',
-        '用小爱原生 TTS 快速回复问题、任务执行结果或用户指定的原声播报。聊天（含普通闲聊）或要求声音更好听时用 breeze_tts。普通文字对话默认静默。' +
+        '用小爱原生 TTS 快速回复问题、任务执行结果或用户指定的原声播报。聊天（含普通闲聊）或要求声音更好听时用 breeze_tts。可在任意会话中按用户明确要求或已授权提醒播报；普通文字对话默认静默。' +
           playbackHint,
         params({ text: textField, volume: volumeField }, ['text']),
         (input, exec) => {
@@ -272,7 +273,7 @@ export class Speech {
       ),
       tool(
         'breeze_tts',
-        '用 Breeze 合成并在小爱音箱播报，不保存。聊天首选，包括普通闲聊、问候、陪伴、情感交流。用户说“说话好听一点”或要求温柔自然的声音时直接用它。也用于已授权的叫醒和提醒。普通文字对话默认静默。' +
+        '用 Breeze 合成并在小爱音箱播报，不保存。聊天首选，包括普通闲聊、问候、陪伴、情感交流。用户说“说话好听一点”或要求温柔自然的声音时直接用它。也用于已授权的叫醒和提醒。可在任意会话中按用户明确要求或已授权提醒播报；普通文字对话默认静默。' +
           playbackHint,
         params(
           {
@@ -310,7 +311,8 @@ export class Speech {
         params({ id: idField, volume: volumeField }, ['id']),
         (input, exec) => {
           const { id, volume } = play.parse(input);
-          return this.broadcast(exec, async (signal, session) => {
+          const session = this.session(exec.agent);
+          return this.broadcast(exec, async (signal) => {
             const { samples, text } = await new VoiceLibrary(
               this.root,
               session,
